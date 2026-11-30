@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { DatabaseService } from '../database/database.service';
+import { DatabaseService, type QueryClient } from '../database/database.service';
 
 export interface AuditEntry {
   restaurantId: string;
@@ -17,9 +17,9 @@ export interface AuditEntry {
 export class AuditService {
   constructor(private readonly db: DatabaseService) {}
 
-  async record(entry: AuditEntry): Promise<void> {
+  async record(entry: AuditEntry, transaction?: QueryClient): Promise<void> {
     try {
-      await this.db.query(
+      await (transaction ?? this.db).query(
         `insert into audit_logs (id, restaurant_id, user_id, action, entity, entity_id, metadata)
          values ($1, $2, $3, $4, $5, $6, $7)`,
         [
@@ -33,6 +33,7 @@ export class AuditService {
         ],
       );
     } catch (error) {
+      if (transaction) throw error;
       // Auditing must never block service at the counter.
       console.warn(`Failed to write audit log ${entry.action}: ${(error as Error).message}`);
     }

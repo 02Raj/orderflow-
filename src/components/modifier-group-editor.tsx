@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { api } from "@/lib/api";
 import type { MenuItem, ModifierGroup } from "@/lib/types";
 
@@ -20,6 +21,7 @@ export function ModifierGroupEditor({ items, token, currency, reload }: {
   const [max, setMax] = useState(1);
   const [options, setOptions] = useState<OptionDraft[]>([]);
   const [busy, setBusy] = useState(false);
+  const [confirmRemove, setConfirmRemove] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState(false);
   const item = items.find((row) => row.id === itemId);
@@ -37,7 +39,7 @@ export function ModifierGroupEditor({ items, token, currency, reload }: {
 
   async function persist(event?: FormEvent<HTMLFormElement>, remove = false) {
     event?.preventDefault();
-    if (!item || busy || (remove && (!group || !window.confirm(`Remove “${group.name}” from ${item.name}?`)))) return;
+    if (!item || busy || (remove && !group)) return;
     setBusy(true);
     setMessage("");
     setError(false);
@@ -52,6 +54,7 @@ export function ModifierGroupEditor({ items, token, currency, reload }: {
       });
       await reload();
       start(null);
+      setConfirmRemove(false);
       setMessage(remove ? "Option group removed." : "Option group saved.");
     } catch (failure) {
       setError(true);
@@ -112,10 +115,19 @@ export function ModifierGroupEditor({ items, token, currency, reload }: {
         </fieldset>
         <div className="flex flex-wrap items-center gap-2">
           <button disabled={busy} className="btn btn-ink">{busy ? "Saving…" : "Save group"}</button>
-          {group && <button disabled={busy} type="button" className="btn btn-ghost" onClick={() => persist(undefined, true)}>Remove group</button>}
+          {group && <button disabled={busy} type="button" className="btn btn-ghost" onClick={() => setConfirmRemove(true)}>Remove group</button>}
         </div>
       </form>
     </>}
     {message && <p role={error ? "alert" : "status"} className="mt-3 text-sm">{message}</p>}
+    <ConfirmDialog
+      open={confirmRemove && Boolean(group && item)}
+      title="Remove modifier group?"
+      description={group && item ? `Remove “${group.name}” from ${item.name}? Guests will no longer see these options.` : ""}
+      confirmLabel="Remove group"
+      busy={busy}
+      onConfirm={() => { void persist(undefined, true); }}
+      onCancel={() => setConfirmRemove(false)}
+    />
   </section>;
 }

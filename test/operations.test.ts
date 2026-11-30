@@ -18,6 +18,7 @@ import { isOrderingOpen, RestaurantsService } from '../src/server/restaurants/re
 import { TablesService } from '../src/server/tables/tables.service';
 import { assertWritableSubscription } from '../src/server/subscription';
 import { PAYMENTS_ENABLED } from '../src/lib/payments';
+import { tableBillVersion } from '../src/lib/table-bill';
 import { MAIL, SITE_DOMAIN, SITE_URL } from '../src/lib/site';
 import type { AuthenticatedUser } from '../src/server/common/types';
 
@@ -589,6 +590,66 @@ describe('business locations', () => {
     assert.equal(await auth.sessionIsCurrent(jlt.id, jlt.restaurantId, jlt.sessionVersion), false);
     assert.equal(await auth.sessionIsCurrent(marina.id, marina.restaurantId, marina.sessionVersion), false);
   });
+});
+
+test('a table bill groups QR and staff tickets and settles only the reviewed balance once', async () => {
+  const signup = await auth.signup({
+    email: 'bill-owner@example.test', password: 'bill-test-password', fullName: 'Bill Owner',
+    restaurantName: 'Bill Venue', countryCode: 'GB',
+  });
+  const actor = await userFromToken(signup.token);
+  const restaurantId = actor.restaurantId;
+  const [table] = await tables.list(restaurantId);
+  const category = await menu.createCategory(actor, 'Coffee');
+  const item = await menu.createItem(actor, { categoryId: category.id, name: 'Flat white', priceMinor: 400 });
+  await menu.updateItem(actor, item.id, { prepStation: ' Bar ' });
+  const base = { restaurantId, tableId: table.id, lines: [{ menuItemId: item.id, quantity: 1 }] };
+  const qrRequest = { ...base, clientRef: 'bill-qr-first' };
+  const [qr, staff] = await Promise.all([
+    orders.createGuestOrder(qrRequest),
+    orders.createStaffOrder(actor, { ...base, clientRef: 'bill-staff-second' }),
+  ]);
+  const sessionId = qr.tableSessionId!;
+  assert.ok(sessionId);
+  assert.equal(staff.tableSessionId, sessionId);
+  assert.equal(qr.items[0].prepStation, 'Bar');
+  await menu.updateItem(actor, item.id, { prepStation: 'Kitchen' });
+  assert.equal((await orders.findById(restaurantId, qr.id)).items[0].prepStation, 'Bar');
+  await assert.rejects(() => orders.closeTableBill(actor, sessionId, tableBillVersion([qr, staff]), 'cash'), /Finish serving/);
+  await assert.rejects(() => orders.closeTableBill(owner, sessionId, tableBillVersion([qr, staff]), 'cash'), /not found/);
+
+  for (const ticket of [qr, staff]) {
+    await orders.setStatus(actor, ticket.id, 'accepted');
+    const preparing = await orders.setStatus(actor, ticket.id, 'preparing');
+    await orders.setStatus(actor, ticket.id, 'ready', undefined, true, new Date(preparing.updatedAt).toISOString());
+    await orders.setStatus(actor, ticket.id, 'served');
+  }
+  await assert.rejects(() => orders.closeTableBill(actor, sessionId, tableBillVersion([qr, staff]), 'cash'), /bill changed/);
+  const snapshot = await orders.list(restaurantId, { includeOpenBills: true });
+  assert.ok(snapshot.every((order) => order.items[0].prepStation === 'Bar'));
+  const version = tableBillVersion(snapshot);
+  const split = { method: 'upi', amountMinor: 250 };
+  await assert.rejects(() => orders.closeTableBill(actor, sessionId, version, 'cash', { ...split, amountMinor: 800 }), /less than the balance/);
+  const outcomes = await Promise.allSettled([
+    orders.closeTableBill(actor, sessionId, version, 'cash', split),
+    orders.closeTableBill(actor, sessionId, version, 'cash', split),
+  ]);
+  assert.equal(outcomes.filter((outcome) => outcome.status === 'fulfilled').length, 1);
+  const settled = await orders.list(restaurantId, { includeOpenBills: true });
+  assert.ok(settled.every((order) => order.tableSessionClosedAt && order.paidMinor === 400));
+  const date = await orders.currentBusinessDate(restaurantId);
+  const report = await reports.range(restaurantId, date, date);
+  assert.equal(report.collectedMinor, 800);
+  assert.deepEqual(report.paymentsByMethod.map(({ method, netMinor }) => [method, netMinor]), [['cash', 550], ['upi', 250]]);
+  const splitTicket = await db.one<{ id: string }>('select order_id as id from payments where restaurant_id = $1 and method = $2', [restaurantId, 'upi']);
+  const ticket = settled.find((order) => order.id === splitTicket?.id)!;
+  await orders.reversePayment(actor, ticket.id, 'Guest payment refunded', new Date(ticket.updatedAt).toISOString());
+  assert.equal((await reports.range(restaurantId, date, date)).collectedMinor, 400);
+  await assert.rejects(() => orders.recall(actor, qr.id), /no longer available/);
+  assert.equal((await orders.createGuestOrder(qrRequest)).id, qr.id);
+  const next = await orders.createGuestOrder({ ...base, clientRef: 'bill-next-party' });
+  assert.notEqual(next.tableSessionId, sessionId);
+  assert.equal(next.items[0].prepStation, 'Kitchen');
 });
 
 test('rush through the API delivers unique tickets live to the correct branch', async (t) => {

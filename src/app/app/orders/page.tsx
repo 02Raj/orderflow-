@@ -5,10 +5,11 @@ import { modifierSelectionError } from "@/lib/modifiers";
 
 import { EmptyState, PageHeader } from "@/components/ui";
 import { ThermalPrintSheet } from "@/components/thermal-print-sheet";
+import { TableBills } from "@/components/table-bills";
 import { api, formatElapsed, formatMoney } from "@/lib/api";
 import { getToken, getUser } from "@/lib/session";
 import { MenuItem, Order, OrderItem, Restaurant } from "@/lib/types";
-import { elapsedFrom, ticketStatusLabel, useNow, useOrderStream } from "@/lib/use-order-stream";
+import { elapsedFrom, syncIsStale, ticketStatusLabel, useNow, useOrderStream } from "@/lib/use-order-stream";
 import { useCallback, useEffect, useState } from "react";
 
 export default function OrdersPage() {
@@ -27,8 +28,9 @@ export default function OrdersPage() {
   const [payment, setPayment] = useState<Order | null>(null);
   const [busy, setBusy] = useState(false);
   const [canReverse, setCanReverse] = useState(false);
-  const { orders, ready } = useOrderStream();
+  const { orders, ready, lastSyncAt, syncFailed, refresh } = useOrderStream(false, true);
   const now = useNow();
+  const stale = syncFailed || syncIsStale(lastSyncAt, now);
   const finishPrinting = useCallback(() => setPrintOrder(null), []);
   const money = (minor: number) => formatMoney(minor, restaurant?.currency ?? "USD", restaurant?.locale);
 
@@ -105,6 +107,8 @@ export default function OrdersPage() {
           title="Tickets"
           copy="Accept, reject with a reason, or mark served. Updates land live from kitchen and floor."
         />
+        {stale && <p role="status" className="mt-3 text-sm text-[var(--chili-dark)]">Ticket sync delayed. Check the connection before recording payment.</p>}
+        <TableBills orders={orders} restaurant={restaurant} stale={stale} refresh={refresh} />
         {!rejecting && !edit && !addition && !payment && actionError ? <p role="alert" className="mt-4 rounded-xl bg-[#f3d0c8] p-3 text-sm">{actionError}</p> : null}
         {!ready ? (
           <div className="card mt-6 space-y-3 p-4">
@@ -163,14 +167,14 @@ export default function OrdersPage() {
                       )}
                     </td>
                     <td>{ticketStatusLabel(order.status)}</td>
-                    <td>{["cancelled", "void"].includes(order.status) ? "—" : order.paidMinor > 0 ? "Paid" : order.totalMinor > 0 ? "Unpaid" : "No charge"}</td>
+                    <td>{["cancelled", "void"].includes(order.status) ? "—" : order.paidMinor > 0 ? "Paid" : order.totalMinor > 0 ? order.tableSessionClosedAt ? "Reversed" : "Unpaid" : "No charge"}</td>
                     <td className="space-x-2 whitespace-nowrap px-3 py-3">
                       {!["cancelled", "void"].includes(order.status) && <button className="underline" onClick={() => setPrintOrder(order)}>Print bill</button>}
-                      {!order.paidMinor && order.totalMinor > 0 && !["new", "cancelled", "void"].includes(order.status) && (
-                        <button className="underline" onClick={() => { setActionError(""); setPayment(order); }}>Record payment</button>
+                      {!order.tableSessionId && !order.paidMinor && order.totalMinor > 0 && !["new", "cancelled", "void"].includes(order.status) && (
+                        <button className="underline" disabled={stale || !restaurant} onClick={() => { setActionError(""); setPayment(order); }}>Record payment</button>
                       )}
                       {canReverse && order.paidMinor > 0 && (
-                        <button className="underline" onClick={() => { setActionError(""); setPayment(order); }}>Reverse record</button>
+                        <button className="underline" disabled={stale || !restaurant} onClick={() => { setActionError(""); setPayment(order); }}>Reverse record</button>
                       )}
                       {order.status === "new" ? (
                         <>

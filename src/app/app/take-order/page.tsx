@@ -31,8 +31,21 @@ interface StaffAttempt {
 
 const PENDING_KEY = "orderflow:staff-pending";
 
-function pendingKey() {
-  return `${PENDING_KEY}:${getUser()?.restaurantId}`;
+function pendingPrefix() {
+  const user = getUser();
+  return `${PENDING_KEY}:${user?.restaurantId}:${user?.id}:`;
+}
+
+function recoverPending(prefix: string): StaffAttempt | null {
+  for (const key of Object.keys(localStorage)) {
+    if (!key.startsWith(prefix)) continue;
+    try {
+      const attempt = JSON.parse(localStorage.getItem(key) ?? "null") as StaffAttempt | null;
+      if (attempt?.clientRef && Array.isArray(attempt.lines)) return attempt;
+    } catch { /* Discard unreadable drafts. */ }
+    localStorage.removeItem(key);
+  }
+  return null;
 }
 
 function optionCost(item: MenuItem, ids: string[]) {
@@ -97,21 +110,21 @@ export default function TakeOrderPage() {
   }, [sentId, tracking]);
 
   useEffect(() => {
-    const key = pendingKey();
+    const key = `${PENDING_KEY}:${getUser()?.restaurantId}`;
+    const prefix = pendingPrefix();
     const legacy = isDefaultLocationSession() ? sessionStorage.getItem(PENDING_KEY) : null;
     const saved = sessionStorage.getItem(key) ?? legacy;
-    if (legacy) {
-      if (saved) sessionStorage.setItem(key, saved);
-      sessionStorage.removeItem(PENDING_KEY);
-    }
     if (saved) {
       try {
         const attempt = JSON.parse(saved) as StaffAttempt;
-        // Restore the browser-only retry payload once hydration has finished.
-        // eslint-disable-next-line react-hooks/set-state-in-effect
-        setPendingAttempt(attempt);
-      } catch { sessionStorage.removeItem(key); }
+        if (attempt.clientRef && Array.isArray(attempt.lines)) localStorage.setItem(`${prefix}${attempt.clientRef}`, saved);
+      } catch { /* Discard unreadable drafts. */ }
+      sessionStorage.removeItem(key);
+      if (legacy) sessionStorage.removeItem(PENDING_KEY);
     }
+    // Restore the browser-only retry payload once hydration has finished.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setPendingAttempt(recoverPending(prefix));
   }, []);
 
   useEffect(() => {
@@ -179,9 +192,15 @@ export default function TakeOrderPage() {
 
   async function send() {
     const token = getToken();
-    const storageKey = pendingKey();
+    const prefix = pendingPrefix();
     const destinationReady = fulfillmentType === "takeaway" ? !!customerLabel.trim() : !!currentTable;
     if (!token || sending.current || (!pendingAttempt && (!destinationReady || !lines.length))) return;
+    const saved = recoverPending(prefix);
+    if (!pendingAttempt && saved) {
+      setPendingAttempt(saved);
+      setError("An earlier ticket needs confirmation. Recover it before sending this order.");
+      return;
+    }
     const request: StaffAttempt = pendingAttempt ?? {
       clientRef: crypto.randomUUID(),
       tableId: fulfillmentType === "dine_in" ? tableId : null,
@@ -198,14 +217,16 @@ export default function TakeOrderPage() {
     sending.current = true;
     setBusy(true);
     setError("");
+    const storageKey = `${prefix}${request.clientRef}`;
     try {
-      sessionStorage.setItem(storageKey, JSON.stringify(request));
+      localStorage.setItem(storageKey, JSON.stringify(request));
       const order = await api<Order>("/orders", {
         method: "POST",
         token,
         json: request,
+        signal: AbortSignal.timeout(10000),
       });
-      sessionStorage.removeItem(storageKey);
+      localStorage.removeItem(storageKey);
       setSent(order);
       setLastTicketSync(Date.now());
       setLines([]);
@@ -214,14 +235,14 @@ export default function TakeOrderPage() {
       setCategoryFilter(null);
       setNote("");
       setCustomerLabel("");
-      setPendingAttempt(null);
+      setPendingAttempt(recoverPending(prefix));
     } catch (err) {
-      if (err instanceof ApiError && err.status >= 400 && err.status < 500 && err.status !== 408 && err.status !== 429) {
-        sessionStorage.removeItem(storageKey);
-        setPendingAttempt(null);
+      if (err instanceof ApiError && [400, 404, 409, 422].includes(err.status)) {
+        localStorage.removeItem(storageKey);
+        setPendingAttempt(recoverPending(prefix));
         setError(err.message);
       } else {
-        setError(`${err instanceof Error ? err.message : "Could not confirm order"}. Retry sends the same ticket.`);
+        setError("Could not confirm this ticket. It is saved on this device. Retry checks the same ticket reference.");
       }
     } finally {
       sending.current = false;

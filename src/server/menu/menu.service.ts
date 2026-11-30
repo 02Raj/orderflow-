@@ -28,6 +28,7 @@ export interface MenuItem {
   unavailableReason: string | null;
   sortOrder: number;
   imageUrl: string | null;
+  prepStation: string | null;
   modifiers: MenuModifier[];
   modifierGroups?: ModifierGroup[];
 }
@@ -48,7 +49,7 @@ export class MenuService {
       this.db.many<Omit<MenuItem, 'modifiers'>>(
         `select id, category_id as "categoryId", name, description, price_minor as "priceMinor",
                 is_available as "isAvailable", unavailable_reason as "unavailableReason",
-                sort_order as "sortOrder", image_url as "imageUrl"
+                sort_order as "sortOrder", image_url as "imageUrl", prep_station as "prepStation"
          from menu_items
          where restaurant_id = $1 and archived_at is null order by sort_order, name`,
         [restaurantId],
@@ -80,7 +81,10 @@ export class MenuService {
     const menu = await this.getMenu(restaurantId);
     return {
       categories: menu.categories,
-      items: menu.items.filter((item) => item.isAvailable),
+      items: menu.items.filter((item) => item.isAvailable).map(({ prepStation, ...item }) => {
+        void prepStation;
+        return item;
+      }),
     };
   }
 
@@ -219,7 +223,7 @@ export class MenuService {
     patch: Partial<
       Pick<
         MenuItem,
-        'name' | 'priceMinor' | 'categoryId' | 'isAvailable' | 'sortOrder' | 'description' | 'imageUrl'
+        'name' | 'priceMinor' | 'categoryId' | 'isAvailable' | 'sortOrder' | 'description' | 'imageUrl' | 'prepStation'
       >
     > & { unavailableReason?: string | null },
   ) {
@@ -232,13 +236,17 @@ export class MenuService {
       sortOrder: 'sort_order',
       description: 'description',
       imageUrl: 'image_url',
+      prepStation: 'prep_station',
     };
     const updates: string[] = [];
     const values: unknown[] = [];
     for (const [key, value] of Object.entries(patch)) {
       const column = columns[key];
       if (!column || value === undefined) continue;
-      values.push(value);
+      if (key === 'prepStation' && value !== null && (typeof value !== 'string' || value.trim().length > 40)) {
+        throw new BadRequestException('Enter a station name of up to 40 characters.');
+      }
+      values.push(key === 'prepStation' && typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') || null : value);
       updates.push(`${column} = $${values.length}`);
     }
     if (!updates.length) return this.findItem(user.restaurantId, itemId);
@@ -330,7 +338,7 @@ export class MenuService {
     const item = await this.db.one<Omit<MenuItem, 'modifiers'>>(
       `select id, category_id as "categoryId", name, description, price_minor as "priceMinor",
               is_available as "isAvailable", unavailable_reason as "unavailableReason",
-              sort_order as "sortOrder", image_url as "imageUrl"
+              sort_order as "sortOrder", image_url as "imageUrl", prep_station as "prepStation"
        from menu_items where id = $1 and restaurant_id = $2`,
       [id, restaurantId],
     );

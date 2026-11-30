@@ -27,6 +27,10 @@ export default function MenuPage() {
   const [error, setError] = useState("");
   const [loaded, setLoaded] = useState(false);
   const [setup, setSetup] = useState(false);
+  const [stationItem, setStationItem] = useState<MenuItem | null>(null);
+  const [stationError, setStationError] = useState("");
+  const [savingStation, setSavingStation] = useState(false);
+  const stations = [...new Set(items.flatMap((item) => item.prepStation ? [item.prepStation] : []))].sort();
 
   async function reload() {
     if (!token) return;
@@ -114,6 +118,23 @@ export default function MenuPage() {
 
   const currency = restaurant?.currency ?? "USD";
 
+  async function saveStation(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!token || !stationItem || savingStation) return;
+    setSavingStation(true);
+    setStationError("");
+    try {
+      const form = new FormData(event.currentTarget);
+      const updated = await api<MenuItem>(`/menu/items/${stationItem.id}`, { method: "PATCH", token, json: { prepStation: form.get("station") } });
+      setItems((items) => items.map((item) => item.id === updated.id ? updated : item));
+      setStationItem(null);
+    } catch (error) {
+      setStationError(error instanceof Error ? error.message : "Could not save the station.");
+    } finally {
+      setSavingStation(false);
+    }
+  }
+
   return (
     <div className="grid gap-8 p-5 md:grid-cols-[1fr_320px] md:p-8">
         <div>
@@ -176,6 +197,9 @@ export default function MenuPage() {
                           </div>
                           <div className="flex items-center gap-3 text-sm">
                             <span>{formatMoney(item.priceMinor, currency, restaurant?.locale)}</span>
+                            <button className="min-h-9 text-xs underline" onClick={() => { setStationError(""); setStationItem(item); }}>
+                              {item.prepStation ?? "Assign station"}
+                            </button>
                             <button className="text-xs font-medium text-[var(--chili)]" onClick={() => toggle(item)}>
                               {item.isAvailable ? "Mark sold out" : "Available"}
                             </button>
@@ -189,6 +213,21 @@ export default function MenuPage() {
           )}
         </div>
 
+        {stationItem && <dialog ref={(node) => { if (node && !node.open) node.showModal(); }} onClose={() => setStationItem(null)}
+          onCancel={(event) => { if (savingStation) event.preventDefault(); }} aria-labelledby="prep-station-title"
+          className="card fixed inset-0 m-auto w-[calc(100%-2rem)] max-w-md p-5 backdrop:bg-black/50">
+          <h2 id="prep-station-title" className="display text-2xl">Prep station for {stationItem.name}</h2>
+          <form className="mt-4 space-y-3" onSubmit={saveStation}>
+            <label className="block text-sm">Station name
+              <input className="field mt-1" name="station" list="existing-prep-stations" maxLength={40} defaultValue={stationItem.prepStation ?? ""} placeholder="e.g. Bar" />
+            </label>
+            <datalist id="existing-prep-stations">{stations.map((station) => <option key={station} value={station} />)}</datalist>
+            <p className="text-sm text-[var(--ink-soft)]">Applies to new tickets. Leave it blank to clear the station.</p>
+            {stationError && <p role="alert" className="text-sm text-[var(--chili-dark)]">{stationError}</p>}
+            <div className="flex gap-2"><button disabled={savingStation} className="btn btn-ink">Save station</button>
+              <button type="button" disabled={savingStation} className="btn btn-ghost" onClick={() => setStationItem(null)}>Cancel</button></div>
+          </form>
+        </dialog>}
         <aside className="space-y-6">
           {token && <ModifierGroupEditor items={items} token={token} currency={currency} reload={reload} />}
           <form onSubmit={addCategory} className="card p-4">

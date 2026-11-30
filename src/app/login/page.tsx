@@ -6,10 +6,11 @@ import { api, ApiError } from "@/lib/api";
 import { saveSession, SessionUser } from "@/lib/session";
 import { SiteFooter } from "@/components/legal";
 import { BrandLink } from "@/components/brand";
+import { DEMO_ENABLED } from "@/lib/demo";
 
 export default function LoginPage() {
-  const [email, setEmail] = useState("owner@harbourandrye.demo");
-  const [password, setPassword] = useState("harbour-demo");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -44,12 +45,7 @@ export default function LoginPage() {
     <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center px-5 py-10">
       <BrandLink />
       <h1 className="display mt-8 text-4xl">Sign in</h1>
-      <p className="mt-2 text-sm text-[var(--ink-soft)]">
-        Jump straight into the live Harbour &amp; Rye demo or sign in to your own venue.
-      </p>
-
-      {/* One-Click Predefined Demo Accounts */}
-      <div className="mt-6 rounded-2xl border border-[var(--rule)] bg-[var(--paper-2)]/70 p-4">
+      {DEMO_ENABLED && <div className="mt-6 rounded-2xl border border-[var(--rule)] bg-[var(--paper-2)]/70 p-4">
         <p className="text-xs font-semibold uppercase tracking-wider text-[var(--chili-dark)]">
           1-Click Live Demo · Harbour &amp; Rye
         </p>
@@ -76,7 +72,7 @@ export default function LoginPage() {
             <span className="text-[11px] font-normal opacity-80">Live KDS view →</span>
           </button>
         </div>
-      </div>
+      </div>}
 
       <form onSubmit={onSubmit} method="post" action="/app" className="card mt-5 space-y-4 p-5">
         <label className="block text-sm font-medium">

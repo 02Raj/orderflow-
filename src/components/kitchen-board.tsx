@@ -4,10 +4,10 @@ import { ThermalPrintSheet } from "@/components/thermal-print-sheet";
 import { api, formatElapsed } from "@/lib/api";
 import { DEFAULT_KITCHEN_TARGETS, readKitchenTargets, type KitchenTargets } from "@/lib/kitchen-targets";
 import { playNewOrderSound, playReadyBellSound, playUrgentAlertSound } from "@/lib/kitchen-sound";
-import { getToken } from "@/lib/session";
-import { Order, OrderItem, Restaurant } from "@/lib/types";
+import { getToken, getUser } from "@/lib/session";
+import { MenuItem, Order, OrderItem, Restaurant } from "@/lib/types";
 import { KITCHEN_ACK_SECONDS, elapsedFrom, isAwaitingKitchen, syncIsStale, useNow, useOrderStream } from "@/lib/use-order-stream";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 const NEXT: Record<string, { label: string; status: string } | undefined> = {
   new: { label: "Accept", status: "accepted" },
@@ -20,6 +20,14 @@ const ITEM_NEXT: Record<string, { label: string; status: "preparing" | "ready" }
   pending: { label: "Start", status: "preparing" },
   preparing: { label: "Ready", status: "ready" },
 };
+
+function atStation(item: OrderItem, station: string) {
+  return !station || item.prepStation?.toLowerCase() === station;
+}
+
+function stationStorageKey() {
+  return `orderflow:kitchen-station:${getUser()?.restaurantId}`;
+}
 
 function urgencyClass(seconds: number, status: string, targets: KitchenTargets) {
   if (status === "ready") return "urgency-ok";
@@ -38,18 +46,31 @@ export function KitchenBoard() {
   const [loadingRecent, setLoadingRecent] = useState(false);
   const [lastServed, setLastServed] = useState<Order | null>(null);
   const [printOrder, setPrintOrder] = useState<Order | null>(null);
+  const [station, setStation] = useState("");
+  const [menuStations, setMenuStations] = useState<string[]>([]);
   const now = useNow();
   const { orders, connected, ready, lastSyncAt, syncFailed, setOnCreated, setOnStatusChange } = useOrderStream(true);
-  const queue = [...orders].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt) || a.orderNumber - b.orderNumber);
-  const stale = syncIsStale(lastSyncAt, now) || (syncFailed && !ready);
-  const pending = orders.filter((order) => isAwaitingKitchen(order, now));
-  const ordersRef = useRef(orders);
+  const queue = useMemo(() => orders.filter((order) => !station || order.items.some((item) => atStation(item, station)))
+    .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt) || a.orderNumber - b.orderNumber), [orders, station]);
+  const stations = new Map<string, string>();
+  for (const name of [...menuStations, ...orders.flatMap((order) => order.items.flatMap((item) => item.prepStation ? [item.prepStation] : []))]) {
+    stations.set(name.toLowerCase(), name);
+  }
+  const stale = syncIsStale(lastSyncAt, now) || syncFailed;
+  const pending = queue.filter((order) => isAwaitingKitchen(order, now));
+  const ordersRef = useRef(queue);
   const lastAlarm = useRef(0);
   const targets = restaurant?.kitchenTargetMinutes != null && restaurant.kitchenUrgentMinutes != null
     ? { targetMinutes: restaurant.kitchenTargetMinutes, forgottenMinutes: restaurant.kitchenUrgentMinutes }
     : legacyTargets;
 
-  useEffect(() => { ordersRef.current = orders; }, [orders]);
+  useEffect(() => { ordersRef.current = queue; }, [queue]);
+
+  useEffect(() => {
+    // The station is selected per browser tab after hydration.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setStation(sessionStorage.getItem(stationStorageKey()) ?? "");
+  }, []);
 
   useEffect(() => {
     if (!audioUnlocked || stale) return;
@@ -72,6 +93,9 @@ export function KitchenBoard() {
         setRestaurant(venue);
         setLegacyTargets(readKitchenTargets());
       }).catch(() => undefined);
+      void api<{ items: MenuItem[] }>("/menu", { token, signal: controller.signal }).then(({ items }) => {
+        setMenuStations(items.flatMap((item) => item.prepStation ? [item.prepStation] : []));
+      }).catch(() => undefined);
     }
     refresh();
     const timer = window.setInterval(refresh, 30000);
@@ -79,16 +103,16 @@ export function KitchenBoard() {
   }, []);
 
   useEffect(() => {
-    setOnCreated(() => {
-      if (audioUnlocked) playNewOrderSound();
+    setOnCreated((order) => {
+      if (audioUnlocked && order.items.some((item) => atStation(item, station))) playNewOrderSound();
     });
     setOnStatusChange((order) => {
-      if (!audioUnlocked) return;
+      if (!audioUnlocked || !order.items.some((item) => atStation(item, station))) return;
       if (order.status === "ready" || order.status === "served") {
         playReadyBellSound();
       }
     });
-  }, [audioUnlocked, setOnCreated, setOnStatusChange]);
+  }, [audioUnlocked, station, setOnCreated, setOnStatusChange]);
 
   async function bump(order: Order) {
     const token = getToken();
@@ -179,15 +203,24 @@ export function KitchenBoard() {
           <p className="text-[10px] font-semibold uppercase tracking-[0.25em] text-[#c9b89a]">
             Kitchen display · {stale ? "sync delayed" : connected ? "live" : "syncing"}
           </p>
-          <h1 className="display text-3xl md:text-4xl">{ready ? `${orders.length} open tickets` : "Kitchen tickets"}</h1>
+          <h1 className="display text-3xl md:text-4xl">{ready ? `${queue.length} open tickets` : "Kitchen tickets"}</h1>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {(station || stations.size > 0) && <select aria-label="Prep station" value={station} onChange={(event) => {
+            setStation(event.target.value);
+            sessionStorage.setItem(stationStorageKey(), event.target.value);
+          }}
+            className="min-h-10 rounded-xl border border-[#c9b89a] bg-[var(--board)] px-3 text-sm">
+            <option value="">All stations</option>
+            {[...stations].sort(([a], [b]) => a.localeCompare(b)).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
+            {station && !stations.has(station) && <option value={station}>{station}</option>}
+          </select>}
           <span className="rounded-xl bg-white/10 px-3 py-2 text-xs text-[#eadbc2]" title="Kitchen timer settings">
             Target {targets.targetMinutes}m · urgent {targets.forgottenMinutes}m
           </span>
-          <button className="rounded-xl border border-[#c9b89a] px-3 py-2 text-xs uppercase tracking-widest" onClick={openRecentlyServed}>
+          {!station && <button className="rounded-xl border border-[#c9b89a] px-3 py-2 text-xs uppercase tracking-widest" onClick={openRecentlyServed}>
             Recently served
-          </button>
+          </button>}
           <button
             className={`rounded-xl border px-3 py-2 text-xs uppercase tracking-widest transition ${
               audioUnlocked
@@ -235,7 +268,7 @@ export function KitchenBoard() {
             </div>
           ))}
         </div>
-      ) : orders.length === 0 ? (
+      ) : queue.length === 0 ? (
         <p className="max-w-md text-sm text-[#c9b89a]">
           No tickets on the board. When a guest scans and orders, the ticket lands here in real time
           with table, modifiers, and a clock.
@@ -269,12 +302,13 @@ export function KitchenBoard() {
                   </span>
                 </div>
                 <ul className="mt-4 space-y-2 text-sm">
-                  {order.items.map((item) => (
+                  {order.items.filter((item) => atStation(item, station)).map((item) => (
                     <li key={item.id} className="flex items-start justify-between gap-2">
                       <div>
                         <strong>
                           {item.quantity}× {item.name}
                         </strong>
+                        {!station && item.prepStation && <span className="ml-2 text-xs text-[var(--ink-soft)]">{item.prepStation}</span>}
                         {item.modifiers?.map((m) => (
                           <div key={m.name} className="pl-4 text-[var(--chili)]">
                             + {m.name}
@@ -302,7 +336,7 @@ export function KitchenBoard() {
                 {order.correctionSummary && <div className="mt-3 rounded-lg bg-[#fff4d6] p-3 text-sm">
                   <strong>Changes to review</strong>
                   <p className="mt-1 whitespace-pre-line">{order.correctionSummary}</p>
-                  <button type="button" className="mt-1 min-h-10 underline" onClick={() => acknowledge(order)}>Acknowledge changes</button>
+                  {!station && <button type="button" className="mt-1 min-h-10 underline" onClick={() => acknowledge(order)}>Acknowledge changes</button>}
                 </div>}
                 {order.note ? (
                   <p className="mt-3 border-t border-dashed border-[var(--rule)] pt-2 text-sm italic">
@@ -310,10 +344,10 @@ export function KitchenBoard() {
                   </p>
                 ) : null}
                 <button type="button" className="mt-3 min-h-10 w-full rounded-lg border border-[var(--rule)] px-3 text-xs font-semibold uppercase tracking-wider"
-                  onClick={() => setPrintOrder(order)}>Print KOT</button>
+                  onClick={() => setPrintOrder({ ...order, items: order.items.filter((item) => atStation(item, station)) })}>Print KOT</button>
                 {order.fulfillmentType === "takeaway" && order.status === "ready" ? (
                   <p className="mt-4 text-sm font-semibold text-[var(--sage)]">Ready for counter pickup</p>
-                ) : NEXT[order.status] ? (
+                ) : !station && NEXT[order.status] ? (
                   <button
                     className="btn btn-ink mt-4 w-full py-3"
                     onClick={() => bump(order)}

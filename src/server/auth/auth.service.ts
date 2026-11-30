@@ -8,6 +8,7 @@ import { COUNTRY_PRESETS, CountryPreset, presetWithRegions, resolvePreset } from
 import { BadRequestException, ForbiddenException, HttpError, NotFoundException, UnauthorizedException } from '../errors';
 import { Jwt, type VenueSession } from '../jwt';
 import { PAYMENTS_ENABLED } from '../../lib/payments';
+import { DEMO_ENABLED, DEMO_SLUG } from '../../lib/demo';
 import type { VenueLocation } from '../../lib/types';
 
 function trialDays(): number {
@@ -203,9 +204,11 @@ export class AuthService {
   }
 
   async login(email: string, password: string) {
-    const user = await this.db.one<UserRow>('select * from users where email = $1', [
-      email.trim().toLowerCase(),
-    ]);
+    const user = await this.db.one<UserRow>(
+      `select u.* from users u join restaurants r on r.id = u.restaurant_id
+       where u.email = $1 and ($2 or r.slug is distinct from $3)`,
+      [email.trim().toLowerCase(), DEMO_ENABLED, DEMO_SLUG],
+    );
     if (!user || !user.is_active) throw new UnauthorizedException('Invalid email or password');
 
     const matches = await bcrypt.compare(password, user.password_hash);
@@ -225,8 +228,9 @@ export class AuthService {
     return !!await this.db.one(
       `select u.id from users u join restaurants r on r.id = $2
        where u.id = $1 and u.is_active and u.session_version = $3
-       and (u.restaurant_id = r.id or (u.role = 'owner' and r.business_root_id = u.restaurant_id))`,
-      [id, restaurantId, version],
+       and (u.restaurant_id = r.id or (u.role = 'owner' and r.business_root_id = u.restaurant_id))
+       and ($4 or r.slug is distinct from $5)`,
+      [id, restaurantId, version, DEMO_ENABLED, DEMO_SLUG],
     );
   }
 
@@ -421,6 +425,7 @@ export class AuthService {
         .slice(0, 40) || 'venue';
     for (let i = 0; i < 8; i++) {
       const slug = i === 0 ? base : `${base}-${Math.random().toString(36).slice(2, 6)}`;
+      if (slug === DEMO_SLUG) continue;
       const clash = await this.db.one('select id from restaurants where slug = $1', [slug]);
       if (!clash) return slug;
     }

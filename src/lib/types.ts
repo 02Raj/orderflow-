@@ -45,6 +45,7 @@ export interface ModifierGroup {
 }
 
 export interface MenuItem {
+  prepStation?: string | null;
   id: string;
   categoryId: string | null;
   name: string;
@@ -73,6 +74,7 @@ export interface DiningTable {
 }
 
 export interface OrderItem {
+  prepStation?: string | null;
   id: string;
   name: string;
   quantity: number;
@@ -92,6 +94,8 @@ export interface Order {
   tableNumber: number | null;
   tableLabel: string | null;
   tableId: string | null;
+  tableSessionId?: string | null;
+  tableSessionClosedAt?: string | null;
   totalMinor: number;
   paidMinor: number;
   correctionSummary: string | null;

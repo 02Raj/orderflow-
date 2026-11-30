@@ -257,3 +257,19 @@ alter table order_items add column if not exists status text;
 update order_items set status = 'pending' where status is null;
 update restaurants set slug = concat('venue-', substring(id::text, 1, 8)) where slug is null or slug = '';
 create unique index if not exists restaurants_slug_idx on restaurants (slug);
+
+create table if not exists table_sessions (
+  id uuid primary key,
+  restaurant_id uuid not null references restaurants (id) on delete cascade,
+  table_id uuid not null references dining_tables (id) on delete cascade,
+  opened_at timestamptz not null default now(),
+  closed_at timestamptz,
+  closed_by uuid references users (id)
+);
+alter table table_sessions enable row level security;
+create unique index if not exists table_sessions_open_idx on table_sessions (table_id) where closed_at is null;
+create index if not exists table_sessions_venue_idx on table_sessions (restaurant_id, opened_at desc) where closed_at is null;
+alter table orders add column if not exists table_session_id uuid references table_sessions (id) on delete set null;
+create index if not exists orders_table_session_idx on orders (table_session_id) where table_session_id is not null;
+alter table menu_items add column if not exists prep_station text;
+alter table order_items add column if not exists prep_station text;

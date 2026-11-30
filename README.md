@@ -107,6 +107,10 @@ Copy `.env.example` to `.env.local` and configure as needed:
 
 Existing Postgres deployments should apply updated schema migrations before deploying app updates (`restaurants.business_root_id` powers multi-branch switching while keeping existing venue IDs and QR codes valid).
 
+Run `node --env-file=.env.local setup-db.mjs` before deploying table bills and kitchen stations to an existing Postgres database. New dine-in tickets open or join a table bill automatically. Existing tickets can still be settled individually. In Menu, use **Assign station** on an item, then select that station on the Kitchen screen.
+
+The demo is enabled in development and off by default in production. Set `NEXT_PUBLIC_DEMO_DEPLOYMENT=true` at build and runtime only on a separate demo deployment with a dedicated database.
+
 ---
 
 ## Deploy

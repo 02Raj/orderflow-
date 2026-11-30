@@ -31,6 +31,7 @@ async function run() {
 
   } catch (err) {
     console.error("Error executing SQL:", err);
+    process.exitCode = 1;
   } finally {
     await client.end();
   }

@@ -50,7 +50,7 @@ export function useNow(ms = 1000) {
   return now;
 }
 
-export function useOrderStream(activeOnly = false) {
+export function useOrderStream(activeOnly = false, includeOpenBills = false) {
   const [orders, setOrders] = useState<Order[]>([]);
   const [connected, setConnected] = useState(false);
   const [ready, setReady] = useState(false);
@@ -58,6 +58,7 @@ export function useOrderStream(activeOnly = false) {
   const [syncFailed, setSyncFailed] = useState(false);
   const onCreated = useRef<((order: Order) => void) | null>(null);
   const onStatusChange = useRef<((order: Order, previousStatus: string) => void) | null>(null);
+  const refreshSnapshot = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     const token = getToken();
@@ -68,10 +69,11 @@ export function useOrderStream(activeOnly = false) {
     let retry = 0;
     let initialized = false;
     let inFlight: AbortController | null = null;
+    let refreshRequested = false;
     const known = new Map<string, string>();
     const duringLoad: Order[] = [];
 
-    const path = activeOnly ? "/orders?active=1" : "/orders";
+    const path = activeOnly ? "/orders?active=1" : includeOpenBills ? "/orders?openBills=1" : "/orders";
 
     const merge = (incoming: Order, type?: string) => {
       const prevStatus = known.get(incoming.id);
@@ -117,8 +119,18 @@ export function useOrderStream(activeOnly = false) {
         window.clearTimeout(timeout);
         duringLoad.length = 0;
         inFlight = null;
+        if (refreshRequested && !cancelled) {
+          refreshRequested = false;
+          void load();
+        }
       }
     };
+
+    const refresh = () => {
+      if (inFlight) refreshRequested = true;
+      else void load();
+    };
+    refreshSnapshot.current = refresh;
 
     const startSse = () => {
       const url = `${API_BASE}/orders/stream?access_token=${encodeURIComponent(token)}`;
@@ -137,6 +149,7 @@ export function useOrderStream(activeOnly = false) {
       };
       source.addEventListener("order:created", handle("created"));
       source.addEventListener("order:updated", handle("updated"));
+      source.addEventListener("order:invalidated", refresh);
       source.onerror = () => {
         source?.close();
         source = null;
@@ -151,7 +164,7 @@ export function useOrderStream(activeOnly = false) {
     };
 
     const pollId = window.setInterval(load, POLL_MS);
-    window.addEventListener("online", load);
+    window.addEventListener("online", refresh);
     void load();
     startSse();
 
@@ -161,9 +174,12 @@ export function useOrderStream(activeOnly = false) {
       inFlight?.abort();
       window.clearTimeout(reconnectId);
       window.clearInterval(pollId);
-      window.removeEventListener("online", load);
+      refreshSnapshot.current = null;
+      window.removeEventListener("online", refresh);
     };
-  }, [activeOnly]);
+  }, [activeOnly, includeOpenBills]);
+
+  const refresh = useCallback(() => refreshSnapshot.current?.(), []);
 
   const setOnCreated = useCallback((fn: (order: Order) => void) => {
     onCreated.current = fn;
@@ -180,6 +196,7 @@ export function useOrderStream(activeOnly = false) {
     ready,
     lastSyncAt,
     syncFailed,
+    refresh,
     setOnCreated,
     setOnStatusChange,
   };

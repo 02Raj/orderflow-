@@ -374,8 +374,25 @@ export async function dispatch(request: NextRequest, segments: string[]): Promis
           businessDate: q.get('businessDate') ?? undefined,
           activeOnly: q.get('active') === '1',
           recentServed: q.get('recentServed') === '1',
+          includeOpenBills: q.get('openBills') === '1',
         }),
       );
+    }
+
+    const tableBillDetails = match(path, '/orders/table-bills/:id');
+    if (method === 'GET' && tableBillDetails) {
+      assertRole(user!, 'staff');
+      if (!/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(tableBillDetails.id)) throw new NotFoundException('Table bill not found');
+      const orders = await svc.orders.list(user!.restaurantId, { tableSessionId: tableBillDetails.id });
+      if (!orders.length) throw new NotFoundException('Table bill not found');
+      return json(orders);
+    }
+
+    const tableBill = match(path, '/orders/table-bills/:id/close');
+    if (method === 'POST' && tableBill) {
+      assertRole(user!, 'staff');
+      const body = await readJson<{ version: string; method: string | null; split?: unknown }>(request);
+      return json(await svc.orders.closeTableBill(user!, tableBill.id, body?.version, body?.method, body?.split));
     }
 
     if (method === 'POST' && path === '/orders') {

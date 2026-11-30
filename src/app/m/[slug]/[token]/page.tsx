@@ -182,7 +182,8 @@ export default function GuestMenuPage() {
       const order = await api<GuestTicket>(
         `/public/venues/${params.slug}/tables/${params.token}/orders`,
         {
-          method: "POST",
+        method: "POST",
+        signal: AbortSignal.timeout(10000),
           json: request,
         },
       );

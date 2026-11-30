@@ -4,6 +4,7 @@ import { BillingService } from './billing/billing.service';
 import { DatabaseService } from './database/database.service';
 import { SeedService } from './database/seed.service';
 import { Jwt } from './jwt';
+import { DEMO_ENABLED } from '../lib/demo';
 import { MenuService } from './menu/menu.service';
 import { OrdersService } from './orders/orders.service';
 import { ReportsService } from './reports/reports.service';
@@ -36,7 +37,7 @@ async function getDb(): Promise<DatabaseService> {
     globalForServices.orderflowDbReady = (async () => {
       const db = new DatabaseService();
       await db.init();
-      await new SeedService(db).ensureDemoVenue();
+      if (DEMO_ENABLED) await new SeedService(db).ensureDemoVenue();
       globalForServices.orderflowDb = db;
       return db;
     })().catch((err) => {

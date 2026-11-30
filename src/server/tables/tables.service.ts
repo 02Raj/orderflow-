@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { DatabaseService } from '../database/database.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthenticatedUser } from '../common/types';
+import { DEMO_ENABLED, DEMO_SLUG } from '../../lib/demo';
 
 export interface DiningTable {
   id: string;
@@ -141,6 +142,7 @@ export class TablesService {
   }
 
   async findByToken(slug: string, qrToken: string) {
+    if (!DEMO_ENABLED && slug === DEMO_SLUG) return null;
     return this.db.one<{
       restaurantId: string;
       restaurantName: string;

@@ -5,14 +5,17 @@ import type { Order, Restaurant } from "@/lib/types";
 import { useEffect } from "react";
 
 export type PrintKind = "kot" | "bill";
+export type PrintableTicket = Pick<Order, "orderNumber" | "fulfillmentType" | "customerLabel" | "tableNumber" | "tableLabel" | "createdAt" | "items" | "note" | "subtotalMinor" | "taxMinor" | "totalMinor" | "paidMinor"> & { settled?: boolean };
 
 export function ThermalPrintSheet({
   order,
+  billReference,
   restaurant,
   kind,
   onDone,
 }: {
-  order: Order | null;
+  order: PrintableTicket | null;
+  billReference?: string;
   restaurant?: Restaurant | null;
   kind: PrintKind;
   onDone: () => void;
@@ -42,9 +45,9 @@ export function ThermalPrintSheet({
         {kind === "bill" && restaurant?.phone ? <p>{restaurant.phone}</p> : null}
       </header>
       <div className="thermal-rule" />
-      <p className="thermal-large">#{order.orderNumber} · {destination}</p>
-      <p>{new Date(order.createdAt).toLocaleString(restaurant?.locale)}</p>
-      <p>Customer: {order.customerLabel || "Guest"}</p>
+      <p className="thermal-large">{billReference ?? `#${order.orderNumber}`} · {destination}</p>
+      <p>{new Date(order.createdAt).toLocaleString(restaurant?.locale, { timeZone: restaurant?.timezone })}</p>
+      {!billReference && <p>Customer: {order.customerLabel || "Guest"}</p>}
       <div className="thermal-rule" />
       {order.items.map((item) => (
         <div className="thermal-item" key={item.id}>
@@ -64,6 +67,7 @@ export function ThermalPrintSheet({
           <div className="thermal-total"><span>{restaurant?.taxLabel ?? "Tax"}</span><span>{money(order.taxMinor)}</span></div>
           <div className="thermal-total thermal-large"><strong>Total</strong><strong>{money(order.totalMinor)}</strong></div>
           {order.paidMinor > 0 && <div className="thermal-total"><span>Payment recorded</span><span>{money(order.paidMinor)}</span></div>}
+          {billReference && (!order.settled || order.totalMinor !== order.paidMinor) && <div className="thermal-total"><span>{order.settled ? "Payments reversed" : "Balance due"}</span><span>{money(order.totalMinor - order.paidMinor)}</span></div>}
           <p className="thermal-center thermal-footer">Thank you!</p>
         </>
       ) : (

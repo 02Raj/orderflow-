@@ -2,8 +2,10 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { BrandLink } from "@/components/brand";
 import { SiteFooter } from "@/components/legal";
+import { MarketingShowcase } from "@/components/marketing-showcase";
 import { ServicePreview } from "@/components/service-preview";
 import { BILLING_INTERVALS, BILLING_PRICES, YEARLY_SAVINGS } from "@/lib/billing-prices";
+import { DEMO_ENABLED } from "@/lib/demo";
 import { PAYMENTS_ENABLED } from "@/lib/payments";
 import { MAIL, SITE_URL } from "@/lib/site";
 
@@ -18,6 +20,13 @@ export const metadata: Metadata = {
   openGraph: { title, description, url: SITE_URL, type: "website", siteName: "OrderNFlow" },
 };
 
+const heroMetrics = [
+  ["45 days", "Free trial, no card"],
+  ["$0", "Proprietary hardware"],
+  ["0%", "Per-order commission"],
+  ["< 5 min", "Menu to live QR"],
+] as const;
+
 const venueTypes = [
   "Coffee Shops",
   "Craft Breweries",
@@ -25,6 +34,26 @@ const venueTypes = [
   "Independent Bistros",
   "Rooftop Bars",
   "Cloud Kitchens",
+  "Artisan Bakeries",
+  "Pop-up Kitchens",
+];
+
+const setupSteps = [
+  {
+    step: "01",
+    title: "Paste your menu in seconds",
+    copy: "Drop in your dishes and prices — OrderNFlow builds categories, modifiers, and local tax rules automatically.",
+  },
+  {
+    step: "02",
+    title: "Print your table QR codes",
+    copy: "Generate unique QR codes per table or patio area. Rotate any token in one click if needed.",
+  },
+  {
+    step: "03",
+    title: "Watch tickets land live",
+    copy: "Open the Kitchen Board on any laptop, tablet, or TV. Orders appear in real time with prep timers.",
+  },
 ];
 
 const visibilityCards = [
@@ -56,6 +85,62 @@ const speedFeatures = [
   ["Global Tax Presets", "Built-in VAT, GST, and Sales Tax rules for US, UK, UAE, India, Europe, and Australia."],
 ];
 
+const roleCards = [
+  {
+    role: "For Guests",
+    headline: "Scan, customize, order",
+    copy: "No app install, no waiting for a busy server just to add a second round of drinks.",
+  },
+  {
+    role: "For Kitchen",
+    headline: "Zero lost paper slips",
+    copy: "Clear dish modifiers, allergy callouts, and color-coded prep timers on any screen.",
+  },
+  {
+    role: "For Floor Staff",
+    headline: "Dine-in + takeaway synced",
+    copy: "Take table orders on a phone, manage pickup numbers, and see ready dishes at a glance.",
+  },
+  {
+    role: "For Owners",
+    headline: "Flat price, multi-branch",
+    copy: "Run one café or switch between multiple locations with scoped staff logins and CSV reports.",
+  },
+];
+
+const comparisonRows = [
+  {
+    label: "Monthly software price",
+    ordernflow: `US$${BILLING_PRICES.monthly.amount}/mo per location`,
+    legacy: "US$69–$165+/mo + paid KDS add-ons",
+  },
+  {
+    label: "Upfront hardware",
+    ordernflow: "$0 — use any phone, tablet, or laptop",
+    legacy: "$1,000+ proprietary POS & kitchen screens",
+  },
+  {
+    label: "Per-order commission",
+    ordernflow: "0% — keep 100% of every ticket",
+    legacy: "Per-order fees or mandatory payment markup",
+  },
+  {
+    label: "Free trial",
+    ordernflow: "45 days full access, no card required",
+    legacy: "Sales call required or short 7–14 day trial",
+  },
+  {
+    label: "Setup time",
+    ordernflow: "Under 5 minutes with paste-import menu",
+    legacy: "Days of onboarding & hardware shipping",
+  },
+  {
+    label: "Contract lock-in",
+    ordernflow: "Cancel anytime, month-to-month",
+    legacy: "12–36 month hardware & processing contracts",
+  },
+];
+
 const includedFeatures = [
   ["Table QR ordering", "Print a QR for each table. Guests order from their phone without downloading an app."],
   ["Waiter orders and takeaway", "Staff can send dine-in and takeaway tickets to the same kitchen queue."],
@@ -83,8 +168,16 @@ const questions = [
     "Keep taking payment the way you do today (cash, card machine, or UPI). OrderNFlow powers ordering and kitchen dispatch.",
   ],
   [
+    "What happens during and after the 45-day free trial?",
+    "You get full access to QR ordering, Kitchen Display, staff logins, and reports for 45 days with no card required. Subscribe only if it saves time during real service.",
+  ],
+  [
     "Can I use it outside the US?",
     "Yes. Venue setup includes local currency, timezone, and VAT/GST presets for 20+ markets worldwide.",
+  ],
+  [
+    "Can I manage more than one restaurant branch?",
+    "Yes. Use Manage locations from your owner account to add branches and switch between them while keeping menus, QRs, and staff separate.",
   ],
   [
     "How fast can I go live?",
@@ -93,7 +186,6 @@ const questions = [
 ];
 
 export default function HomePage() {
-
   return (
     <div className="min-h-screen text-[var(--ink)]">
       {/* Announcement bar */}
@@ -110,13 +202,16 @@ export default function HomePage() {
           <BrandLink />
           <nav
             aria-label="Site"
-            className="order-3 flex w-full items-center gap-5 text-sm font-medium text-[var(--ink-soft)] sm:order-none sm:w-auto lg:gap-8"
+            className="order-3 flex w-full flex-wrap items-center gap-4 text-sm font-medium text-[var(--ink-soft)] sm:order-none sm:w-auto lg:gap-7"
           >
+            <a className="py-1.5 hover:text-[var(--ink)]" href="#workflow">
+              How it works
+            </a>
             <a className="py-1.5 hover:text-[var(--ink)]" href="#features">
               Features
             </a>
-            <a className="py-1.5 hover:text-[var(--ink)]" href="#workflow">
-              How it works
+            <a className="py-1.5 hover:text-[var(--ink)]" href="#compare">
+              Compare
             </a>
             <a className="py-1.5 hover:text-[var(--ink)]" href="#pricing">
               Pricing
@@ -130,7 +225,7 @@ export default function HomePage() {
               Sign in
             </Link>
             <Link href="/signup" className="btn btn-chili min-h-10 px-4">
-              Start for free
+              Start 45-day trial
             </Link>
           </div>
         </div>
@@ -141,6 +236,7 @@ export default function HomePage() {
         <section className="mx-auto grid max-w-7xl items-center gap-10 px-4 py-12 sm:px-6 sm:py-16 lg:grid-cols-[minmax(0,0.92fr)_minmax(0,1.08fr)] lg:gap-12 lg:px-8 lg:py-20">
           <div>
             <p className="inline-flex items-center gap-2 rounded-full border border-[var(--rule)] bg-[var(--ticket)] px-3 py-1 text-xs font-semibold text-[var(--chili-dark)]">
+              <span className="h-2 w-2 rounded-full bg-[var(--sage)]" aria-hidden="true" />
               Browser POS &amp; Kitchen Display · Worldwide
             </p>
             <h1 className="display mt-5 max-w-xl text-5xl leading-[1.02] tracking-tight sm:text-6xl xl:text-[68px]">
@@ -151,15 +247,20 @@ export default function HomePage() {
             </p>
             <div className="mt-7 flex flex-wrap gap-3">
               <Link href="/signup" className="btn btn-chili min-h-12 px-6 text-base">
-                Start for free
+                Start 45-day free trial
               </Link>
               <Link href="/login" className="btn btn-ghost min-h-12 px-5 text-base">
-                Try Harbour &amp; Rye demo
+                {DEMO_ENABLED ? "Try Harbour & Rye demo" : "Sign in"}
               </Link>
             </div>
-            <p className="mt-4 text-xs font-medium text-[var(--ink-soft)]">
-              No card required · 5-minute setup · Works on any browser
-            </p>
+            <div className="mt-8 grid grid-cols-2 gap-3 sm:grid-cols-4">
+              {heroMetrics.map(([value, label]) => (
+                <div key={label} className="rounded-xl border border-[var(--rule)] bg-[var(--ticket)]/80 px-3 py-2.5">
+                  <p className="display text-xl font-bold text-[var(--ink)]">{value}</p>
+                  <p className="mt-0.5 text-[11px] font-medium text-[var(--ink-soft)]">{label}</p>
+                </div>
+              ))}
+            </div>
           </div>
           <ServicePreview />
         </section>
@@ -170,25 +271,46 @@ export default function HomePage() {
             <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[var(--ink-soft)]">
               Built for independent hospitality venues of all kinds
             </p>
-            <div className="mt-4 flex flex-wrap items-center justify-center gap-x-8 gap-y-3 text-sm font-semibold text-[var(--ink)]/80">
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
               {venueTypes.map((v) => (
-                <span key={v}>{v}</span>
+                <span
+                  key={v}
+                  className="rounded-full border border-[var(--rule)] bg-[var(--paper)]/70 px-3.5 py-1.5 text-xs font-semibold text-[var(--ink)]/85 sm:text-sm"
+                >
+                  {v}
+                </span>
               ))}
             </div>
           </div>
         </section>
 
-        {/* 3-card visibility section */}
+        {/* 3-step setup + 3-card visibility section */}
         <section id="workflow" className="mx-auto max-w-7xl scroll-mt-16 px-4 py-14 sm:px-6 sm:py-20 lg:px-8">
           <div className="mx-auto max-w-2xl text-center">
-            <h2 className="display text-3xl tracking-tight sm:text-5xl">
+            <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[var(--chili-dark)]">
+              From signup to first ticket in 5 minutes
+            </p>
+            <h2 className="display mt-2 text-3xl tracking-tight sm:text-5xl">
               Clear visibility today. Smarter service tomorrow.
             </h2>
             <p className="mt-3 text-base text-[var(--ink-soft)]">
               Connect your tables, floor team, and kitchen pass without expensive iPad contracts or per-order fees.
             </p>
           </div>
-          <div className="mt-10 grid gap-5 md:grid-cols-3">
+
+          <div className="mt-10 grid gap-4 md:grid-cols-3">
+            {setupSteps.map((item) => (
+              <div key={item.step} className="card p-6">
+                <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--ink)] text-xs font-bold text-[var(--ticket)]">
+                  {item.step}
+                </span>
+                <h3 className="display mt-4 text-xl">{item.title}</h3>
+                <p className="mt-2 text-sm leading-6 text-[var(--ink-soft)]">{item.copy}</p>
+              </div>
+            ))}
+          </div>
+
+          <div className="mt-6 grid gap-5 md:grid-cols-3">
             {visibilityCards.map((c) => (
               <div key={c.title} className={`rounded-2xl border p-6 ${c.tone}`}>
                 <p className="text-xs font-semibold uppercase tracking-wider text-[var(--ink-soft)]">
@@ -201,73 +323,92 @@ export default function HomePage() {
           </div>
         </section>
 
-        {/* Speed & Live Kitchen Board mockup */}
-        <section id="features" className="border-y border-[var(--rule)] bg-[var(--paper-2)]/70 py-14 sm:py-20">
-          <div className="mx-auto grid max-w-7xl items-center gap-10 px-4 sm:px-6 lg:grid-cols-[0.95fr_1.05fr] lg:px-8">
-            <div>
+        {/* Interactive Product Tour */}
+        <section id="features" className="scroll-mt-16 border-y border-[var(--rule)] bg-[var(--paper-2)]/70 py-14 sm:py-20">
+          <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+            <div className="max-w-2xl">
               <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[var(--chili-dark)]">
-                Built for rush hour
+                Interactive product tour
               </p>
               <h2 className="display mt-2 text-3xl tracking-tight sm:text-4xl">
-                Boosting speed for kitchens of all kinds
+                Every screen your restaurant needs, in one browser tab
               </h2>
-              <dl className="mt-6 divide-y divide-[var(--rule)]">
-                {speedFeatures.map(([title, copy]) => (
-                  <div key={title} className="py-3.5">
-                    <dt className="font-semibold text-[var(--ink)]">{title}</dt>
-                    <dd className="mt-1 text-sm leading-6 text-[var(--ink-soft)]">{copy}</dd>
-                  </div>
-                ))}
-              </dl>
+              <p className="mt-2 text-base text-[var(--ink-soft)]">
+                Switch tabs below to inspect how guests order, how cooks clear tickets, and how owners track daily tax and sales.
+              </p>
             </div>
 
-            {/* Kitchen Display Visual Mockup */}
-            <div className="ticket-shadow rounded-2xl border border-[#3a3129] bg-[var(--board)] p-5 text-[var(--ticket)]">
-              <div className="flex items-center justify-between border-b border-[#3a3129] pb-3 text-xs text-[#c9b89a]">
-                <span className="font-semibold text-white">Kitchen Board · Live Service</span>
-                <span>3 Active Tickets</span>
+            <div className="mt-8">
+              <MarketingShowcase />
+            </div>
+
+            {/* Speed & Live Kitchen Board mockup */}
+            <div className="mt-14 grid items-center gap-10 lg:grid-cols-[0.95fr_1.05fr]">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[var(--chili-dark)]">
+                  Built for rush hour
+                </p>
+                <h3 className="display mt-2 text-3xl tracking-tight sm:text-4xl">
+                  Boosting speed for kitchens of all kinds
+                </h3>
+                <dl className="mt-6 divide-y divide-[var(--rule)]">
+                  {speedFeatures.map(([featureTitle, copy]) => (
+                    <div key={featureTitle} className="py-3.5">
+                      <dt className="font-semibold text-[var(--ink)]">{featureTitle}</dt>
+                      <dd className="mt-1 text-sm leading-6 text-[var(--ink-soft)]">{copy}</dd>
+                    </div>
+                  ))}
+                </dl>
               </div>
-              <div className="mt-4 grid gap-3 sm:grid-cols-3">
-                <div className="rounded-xl bg-[var(--ticket)] p-3 text-[var(--ink)]">
-                  <div className="flex items-center justify-between border-b border-[var(--rule)] pb-2 text-xs font-bold">
-                    <span>Table 2</span>
-                    <span className="rounded bg-[#cfe3d6] px-1.5 py-0.5 text-[var(--sage)]">1:12</span>
-                  </div>
-                  <ul className="mt-2 space-y-1 text-xs">
-                    <li>1× Flat White (Oat)</li>
-                    <li>2× Sourdough Toast</li>
-                  </ul>
-                  <div className="mt-3 rounded bg-[var(--sage)] py-1 text-center text-[11px] font-semibold text-white">
-                    On Time
-                  </div>
-                </div>
 
-                <div className="rounded-xl bg-[var(--ticket)] p-3 text-[var(--ink)]">
-                  <div className="flex items-center justify-between border-b border-[var(--rule)] pb-2 text-xs font-bold">
-                    <span>Table 5</span>
-                    <span className="rounded bg-[#f3e3b6] px-1.5 py-0.5 text-[var(--ink)]">5:40</span>
-                  </div>
-                  <ul className="mt-2 space-y-1 text-xs">
-                    <li>2× Smash Burger</li>
-                    <li className="text-[var(--chili-dark)]">• No pickles</li>
-                    <li>1× Truffle Fries</li>
-                  </ul>
-                  <div className="mt-3 rounded bg-[var(--amber)] py-1 text-center text-[11px] font-semibold text-white">
-                    Firing
-                  </div>
+              {/* Kitchen Display Visual Mockup */}
+              <div className="ticket-shadow rounded-2xl border border-[#3a3129] bg-[var(--board)] p-5 text-[var(--ticket)]">
+                <div className="flex items-center justify-between border-b border-[#3a3129] pb-3 text-xs text-[#c9b89a]">
+                  <span className="font-semibold text-white">Kitchen Board · Live Service</span>
+                  <span>3 Active Tickets</span>
                 </div>
-
-                <div className="rounded-xl bg-[var(--ticket)] p-3 text-[var(--ink)]">
-                  <div className="flex items-center justify-between border-b border-[var(--rule)] pb-2 text-xs font-bold">
-                    <span>Table 8</span>
-                    <span className="rounded bg-[#f3d0c8] px-1.5 py-0.5 text-[var(--chili-dark)]">9:18</span>
+                <div className="mt-4 grid gap-3 sm:grid-cols-3">
+                  <div className="rounded-xl bg-[var(--ticket)] p-3 text-[var(--ink)]">
+                    <div className="flex items-center justify-between border-b border-[var(--rule)] pb-2 text-xs font-bold">
+                      <span>Table 2</span>
+                      <span className="rounded bg-[#cfe3d6] px-1.5 py-0.5 text-[var(--sage)]">1:12</span>
+                    </div>
+                    <ul className="mt-2 space-y-1 text-xs">
+                      <li>1× Flat White (Oat)</li>
+                      <li>2× Sourdough Toast</li>
+                    </ul>
+                    <div className="mt-3 rounded bg-[var(--sage)] py-1 text-center text-[11px] font-semibold text-white">
+                      On Time
+                    </div>
                   </div>
-                  <ul className="mt-2 space-y-1 text-xs">
-                    <li>1× Fish Pie</li>
-                    <li className="text-[var(--chili-dark)]">• Sesame allergy</li>
-                  </ul>
-                  <div className="mt-3 rounded bg-[var(--chili)] py-1 text-center text-[11px] font-semibold text-white">
-                    Rush
+
+                  <div className="rounded-xl bg-[var(--ticket)] p-3 text-[var(--ink)]">
+                    <div className="flex items-center justify-between border-b border-[var(--rule)] pb-2 text-xs font-bold">
+                      <span>Table 5</span>
+                      <span className="rounded bg-[#f3e3b6] px-1.5 py-0.5 text-[var(--ink)]">5:40</span>
+                    </div>
+                    <ul className="mt-2 space-y-1 text-xs">
+                      <li>2× Smash Burger</li>
+                      <li className="text-[var(--chili-dark)]">• No pickles</li>
+                      <li>1× Truffle Fries</li>
+                    </ul>
+                    <div className="mt-3 rounded bg-[var(--amber)] py-1 text-center text-[11px] font-semibold text-white">
+                      Firing
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl bg-[var(--ticket)] p-3 text-[var(--ink)]">
+                    <div className="flex items-center justify-between border-b border-[var(--rule)] pb-2 text-xs font-bold">
+                      <span>Table 8</span>
+                      <span className="rounded bg-[#f3d0c8] px-1.5 py-0.5 text-[var(--chili-dark)]">9:18</span>
+                    </div>
+                    <ul className="mt-2 space-y-1 text-xs">
+                      <li>1× Fish Pie</li>
+                      <li className="text-[var(--chili-dark)]">• Sesame allergy</li>
+                    </ul>
+                    <div className="mt-3 rounded bg-[var(--chili)] py-1 text-center text-[11px] font-semibold text-white">
+                      Rush
+                    </div>
                   </div>
                 </div>
               </div>
@@ -275,14 +416,73 @@ export default function HomePage() {
           </div>
         </section>
 
+        {/* Built for every role on shift */}
+        <section className="mx-auto max-w-7xl px-4 py-14 sm:px-6 sm:py-20 lg:px-8">
+          <div className="max-w-2xl">
+            <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[var(--chili-dark)]">
+              One system, every shift role
+            </p>
+            <h2 className="display mt-2 text-3xl tracking-tight sm:text-4xl">
+              Designed for the whole floor — not just the register
+            </h2>
+          </div>
+          <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {roleCards.map((item) => (
+              <div key={item.role} className="card p-5">
+                <p className="text-xs font-semibold uppercase tracking-wider text-[var(--chili-dark)]">{item.role}</p>
+                <h3 className="display mt-2 text-xl">{item.headline}</h3>
+                <p className="mt-2 text-sm leading-6 text-[var(--ink-soft)]">{item.copy}</p>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* Competitor Comparison */}
+        <section id="compare" className="scroll-mt-16 border-t border-[var(--rule)] bg-[var(--paper-2)]/50 py-14 sm:py-20">
+          <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+            <div className="mx-auto max-w-2xl text-center">
+              <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[var(--chili-dark)]">
+                Why independent venues switch
+              </p>
+              <h2 className="display mt-2 text-3xl tracking-tight sm:text-4xl">
+                OrderNFlow vs. legacy restaurant POS
+              </h2>
+              <p className="mt-3 text-base text-[var(--ink-soft)]">
+                Stop paying thousands upfront for locked iPads and per-order commissions just to send tickets to your kitchen.
+              </p>
+            </div>
+
+            <div className="mt-10 overflow-hidden rounded-2xl border border-[var(--rule)] bg-[var(--ticket)] shadow-[var(--shadow-sm)]">
+              <div className="grid grid-cols-1 border-b border-[var(--rule)] bg-[var(--paper)] px-5 py-3.5 text-xs font-bold uppercase tracking-wider sm:grid-cols-[0.9fr_1.05fr_1.05fr]">
+                <span className="text-[var(--ink-soft)]">What matters</span>
+                <span className="mt-1 text-[var(--chili-dark)] sm:mt-0">OrderNFlow</span>
+                <span className="mt-1 text-[var(--ink-soft)] sm:mt-0">Legacy POS &amp; QR Suites</span>
+              </div>
+              <div className="divide-y divide-[var(--rule)]">
+                {comparisonRows.map((row) => (
+                  <div key={row.label} className="grid grid-cols-1 gap-2 px-5 py-4 text-sm sm:grid-cols-[0.9fr_1.05fr_1.05fr] sm:items-center sm:gap-4">
+                    <p className="font-semibold text-[var(--ink)]">{row.label}</p>
+                    <p className="flex items-start gap-2 font-semibold text-[var(--sage)]">
+                      <span aria-hidden="true">✓</span>
+                      <span>{row.ordernflow}</span>
+                    </p>
+                    <p className="text-[var(--ink-soft)]">{row.legacy}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Pricing */}
         <section id="pricing" className="scroll-mt-16 bg-[var(--board)] py-16 text-[var(--ticket)] sm:py-24">
           <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
             <div className="max-w-2xl">
-              <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[#c9b89a]">
-                Simple, flat pricing
+              <p className="inline-flex items-center gap-2 rounded-full border border-[#514438] bg-[#211b16] px-3 py-1 text-xs font-semibold text-[#edb39f]">
+                45-day free trial included · No card required
               </p>
-              <h2 className="display mt-2 text-3xl tracking-tight sm:text-5xl">
-                QR ordering and kitchen tools in one plan.
+              <h2 className="display mt-4 text-3xl tracking-tight sm:text-5xl">
+                QR ordering and kitchen tools in one flat plan.
               </h2>
               <p className="mt-3 text-base text-[#e4d7c5]">
                 Same features with monthly or yearly billing. Use the devices you already have and pay zero OrderNFlow commission on orders.
@@ -327,7 +527,12 @@ export default function HomePage() {
                 Two locations cost US${BILLING_PRICES.monthly.amount * 2}/month or US${BILLING_PRICES.yearly.amount * 2}/year when both use the same billing cycle.
               </p>
             </div>
-            <Link href="/signup" className="btn btn-chili mt-6 px-8 py-3">Start 45-day free trial</Link>
+            <div className="mt-7 flex flex-wrap items-center gap-4">
+              <Link href="/signup" className="btn btn-chili px-8 py-3 text-base">
+                Start 45-day free trial
+              </Link>
+              <span className="text-xs text-[#c9b89a]">No setup fees · Cancel anytime</span>
+            </div>
             {!PAYMENTS_ENABLED && <p className="mt-3 text-sm text-[#c9b89a]">Paid subscriptions open after early access.</p>}
           </div>
         </section>
@@ -362,11 +567,11 @@ export default function HomePage() {
             <div>
               <h2 className="display text-3xl sm:text-4xl">Order up — launch in 5 minutes.</h2>
               <p className="mt-2 max-w-xl text-sm text-[#f8dcd8]">
-                Create your venue, print table QRs, and test a live ticket on your kitchen screen today.
+                Start your 45-day free trial, print table QRs, and test a live ticket on your kitchen screen today.
               </p>
             </div>
             <Link href="/signup" className="btn shrink-0 bg-[var(--ticket)] px-6 py-3 text-[var(--ink)]">
-              Start for free
+              Start 45-day free trial
             </Link>
           </div>
         </section>

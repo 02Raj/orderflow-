@@ -1,5 +1,6 @@
 "use client";
 
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { EmptyState, PageHeader } from "@/components/ui";
 import { api } from "@/lib/api";
 import { getToken, getUser } from "@/lib/session";
@@ -19,6 +20,7 @@ export default function StaffPage() {
   const [owner, setOwner] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [pendingDisable, setPendingDisable] = useState<StaffRow | null>(null);
   const [form, setForm] = useState({
     fullName: "",
     email: "",
@@ -60,14 +62,22 @@ export default function StaffPage() {
   }
 
   async function toggle(row: StaffRow) {
+    if (row.isActive) {
+      setPendingDisable(row);
+      return;
+    }
+    await applyToggle(row);
+  }
+
+  async function applyToggle(row: StaffRow) {
     const token = getToken();
     if (!token) return;
-    if (row.isActive && !window.confirm(`Disable access for ${row.fullName}?`)) return;
     setBusy(true);
     setError("");
     try {
       await api(`/auth/staff/${row.id}/status`, { method: "PATCH", token, json: { active: !row.isActive } });
       await reload();
+      setPendingDisable(null);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Could not update staff access.");
     } finally {
@@ -167,6 +177,21 @@ export default function StaffPage() {
           </select>
           <button disabled={busy} className="btn btn-ink mt-4 w-full">Create login</button>
         </form>}
+        <ConfirmDialog
+          open={Boolean(pendingDisable)}
+          title="Disable staff access?"
+          description={
+            pendingDisable
+              ? `Disable access for ${pendingDisable.fullName}? Active sessions will be signed out until you enable them again.`
+              : ""
+          }
+          confirmLabel="Disable access"
+          busy={busy}
+          onConfirm={() => {
+            if (pendingDisable) void applyToggle(pendingDisable);
+          }}
+          onCancel={() => setPendingDisable(null)}
+        />
       </div>
   );
 }
