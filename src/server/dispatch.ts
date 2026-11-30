@@ -119,7 +119,7 @@ export async function dispatch(request: NextRequest, segments: string[]): Promis
               ? 'stripe'
               : svc.billing.mockMode ? 'mock' : 'misconfigured'
           : 'off',
-        trialDays: Number(process.env.TRIAL_DAYS ?? 14),
+        trialDays: Number(process.env.TRIAL_DAYS ?? 45),
       });
     }
 

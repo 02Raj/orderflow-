@@ -11,8 +11,8 @@ import { PAYMENTS_ENABLED } from '../../lib/payments';
 import type { VenueLocation } from '../../lib/types';
 
 function trialDays(): number {
-  const configured = Number(process.env.TRIAL_DAYS ?? 14);
-  return Number.isInteger(configured) && configured >= 0 && configured <= 365 ? configured : 14;
+  const configured = Number(process.env.TRIAL_DAYS ?? 45);
+  return Number.isInteger(configured) && configured >= 0 && configured <= 365 ? configured : 45;
 }
 
 export interface SignupInput {

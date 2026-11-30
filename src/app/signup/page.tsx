@@ -549,7 +549,7 @@ export default function SignupPage() {
                       className="mt-0.5 accent-[var(--sage)]"
                     />
                     <span>
-                      Your free trial starts today. No card required. I accept the{" "}
+                      Your 45-day free trial starts today. No card required. I accept the{" "}
                       <Link href="/terms" className="underline">
                         Terms
                       </Link>{" "}

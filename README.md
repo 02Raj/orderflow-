@@ -1,57 +1,127 @@
-# OrderFlow
+# OrderNFlow
 
 Browser POS for independent restaurants: **QR on the table → ticket on the kitchen screen**.
 
-This is a single **Next.js** app (UI + `/api` route handlers). It is not a full POS. Guest card capture, inventory, loyalty, payroll and delivery-app sync are out of the MVP.
+A single **Next.js** app (UI + `/api` route handlers) built for fast service without hardware lock-in or per-order commissions. Guest card capture, inventory, payroll, and delivery-app sync are intentionally out of scope.
 
-## Run locally
+---
+
+## Core Features
+
+- **Guest QR & Takeaway Ordering:** Table-specific QR menus, modifiers (optional & required), 86 (out-of-stock) syncing, and takeaway pickup tokens.
+- **Live Kitchen & Floor Boards:** Real-time ticket flow (`new` → `served` / `cancelled`), line-item readiness (`pending` → `ready`), pause guest orders toggle, and opening-hours enforcement in the venue's local timezone.
+- **Menu & Table Management:** Category organization, bulk paste-import menu builder, area grouping, QR token rotation, and multi-branch switching (**Manage locations**).
+- **Staff & Role Access:** Owner, manager, floor, and kitchen station logins scoped per location, plus password change and token-based reset.
+- **Global Tax & Currency Presets:** VAT/GST-inclusive (e.g. UK, UAE, India) and tax-exclusive (e.g. US NYC, Texas) receipt math.
+- **Subscriptions & 45-Day Trial:** Built-in **45-day free trial** (`TRIAL_DAYS=45`) with Dodo Payments checkout (test/live), Stripe fallback, or local mock mode.
+
+---
+
+## Run Locally
 
 ```bash
 npm install
 npm run dev
 ```
 
-Open http://127.0.0.1:43123
+Open [http://127.0.0.1:43123](http://127.0.0.1:43123)
 
-Demo venue (seeded on first boot):
+**Demo venue (seeded on first boot):**
+- **Email:** `owner@harbourandrye.demo`
+- **Password:** `harbour-demo`
 
-- Email: `owner@harbourandrye.demo`
-- Password: `harbour-demo`
+Open **Tables**, tap **Open guest menu** on a phone or second tab, send a test order, and watch it land on **Kitchen**.
 
-Open **Tables / QR**, tap **Open guest menu** on a phone, send a ticket, watch it land on **Kitchen**.
+### Useful Scripts
 
-## Credentials later
+| Command | Purpose |
+| --- | --- |
+| `npm run dev` | Start Next.js dev server on port `43123` (`0.0.0.0`) |
+| `npm run build` | Build production bundle |
+| `npm run start` | Start production Node server on port `43123` |
+| `npm run lint` | Run ESLint |
+| `npm test` | Run unit & integration suite (`test/core.test.ts`, `test/operations.test.ts`) |
+| `npx tsc --noEmit` | Run TypeScript typecheck |
 
-Copy `.env.example` to `.env.local`.
+---
 
-| Variable | Required to start? | Purpose |
+## Environment Variables
+
+Copy `.env.example` to `.env.local` and configure as needed:
+
+### Core, Auth & App
+
+| Variable | Required? | Purpose |
 | --- | --- | --- |
-| `DATABASE_URL` | No | Unset = embedded PGlite Postgres. Set to your Supabase URI in production. |
-| `JWT_SECRET` | No | Change before any real restaurant. |
-| `DODO_PAYMENTS_ENV` | With Dodo | Keep `test_mode` while testing; use `live_mode` only at launch. |
-| `DODO_PAYMENTS_API_KEY` | With Dodo | Server-side test/live API key. |
-| `DODO_PRODUCT_ID` | With Dodo | US$29/month recurring product. |
-| `DODO_YEARLY_PRODUCT_ID` | For yearly Dodo checkout | Separate US$290/year recurring product. |
-| `DODO_PAYMENTS_WEBHOOK_KEY` | With Dodo | Webhook endpoint signing secret. |
-| `STRIPE_SECRET_KEY` | No | Optional fallback; unset providers use mock checkout outside production. |
-| `STRIPE_PRICE_ID` | With Stripe | Recurring $29 price. |
-| `STRIPE_YEARLY_PRICE_ID` | For yearly Stripe checkout | Separate US$290/year recurring price. |
-| `STRIPE_WEBHOOK_SECRET` | With Stripe | Signature verification. |
-| `APP_PUBLIC_URL` | Production | App origin. |
-| `TRIAL_DAYS` | No | Default 14. Checkout preserves only the remaining trial days. |
+| `JWT_SECRET` | Production | Strong random secret for venue/staff session tokens. |
+| `JWT_EXPIRES_IN` | No | Session lifetime (default `12h`). |
+| `APP_PUBLIC_URL` | Production | Public app origin (e.g. `https://ordernflow.com`) used for QR links & billing callbacks. |
+| `TRIAL_DAYS` | No | Default `45`. Checkout preserves only the remaining trial days. |
 
-API lives at `/api/*` on the same origin. SSE kitchen tickets need a long-running Node process (`npm run start`), not a serverless timeout.
+### Database
 
-Apply the updated database schema to existing Postgres installations before deploying the app. The locations migration adds `restaurants.business_root_id`; existing venue IDs and QR codes stay valid.
-Use separate recurring products or prices for each interval and verify the USD amount and renewal interval in the provider's test checkout before switching to live. An unconfigured yearly option is hidden in Billing settings.
+| Variable | Required? | Purpose |
+| --- | --- | --- |
+| `DATABASE_URL` | Production | Leave unset for local embedded PGlite. In production, set to your **Supabase Transaction Pooler URI** (port `6543`). |
+| `PGLITE_PATH` | No | Local PGlite data directory (default `.data/pglite`). |
 
-Owners can use **Manage locations** to add a branch and switch between branches. Staff accounts and subscriptions are scoped to a single location.
+### Email & Platform Admin (Optional)
+
+| Variable | Required? | Purpose |
+| --- | --- | --- |
+| `RESEND_API_KEY` | For reset emails | Resend API key for password reset emails in production. |
+| `PASSWORD_RESET_FROM` | For reset emails | Verified sender address (e.g. `OrderNFlow <support@ordernflow.com>`). |
+| `PLATFORM_ADMIN_EMAIL` | Optional | Enables platform admin console when paired with password & session secret. |
+| `PLATFORM_ADMIN_PASSWORD` | Optional | Strong password (16+ chars) for platform admin. |
+| `PLATFORM_ADMIN_SESSION_SECRET` | Optional | Random secret (32+ chars) for platform admin sessions. |
+
+### Billing (Dodo Payments / Stripe Fallback)
+
+| Variable | Required? | Purpose |
+| --- | --- | --- |
+| `NEXT_PUBLIC_PAYMENTS_ENABLED` | With billing | Set to `true` to enable live/test checkout UI and trial enforcement. |
+| `DODO_PAYMENTS_ENV` | With Dodo | Use `test_mode` while validating; switch to `live_mode` at launch. |
+| `DODO_PAYMENTS_API_KEY` | With Dodo | Server-side Dodo test/live API key. |
+| `DODO_PRODUCT_ID` | With Dodo | Monthly recurring product ID (US$29/month). |
+| `DODO_YEARLY_PRODUCT_ID` | Optional | Yearly recurring product ID (US$290/year). Hidden in UI if unset. |
+| `DODO_PAYMENTS_WEBHOOK_KEY` | With Dodo | Standard Webhooks signing secret for `/api/billing/webhook`. |
+| `STRIPE_SECRET_KEY` | Optional fallback | Used only if Dodo is not configured; unset providers use mock checkout in non-prod. |
+| `STRIPE_PRICE_ID` | With Stripe | Recurring monthly Stripe price ID. |
+| `STRIPE_YEARLY_PRICE_ID` | Optional | Recurring yearly Stripe price ID. |
+| `STRIPE_WEBHOOK_SECRET` | With Stripe | Stripe webhook signature verification secret. |
+
+> **Billing note:** Checkout dynamically passes each venue's remaining trial days (`trial_period_days`) to Dodo Payments—no separate trial config is needed in the Dodo dashboard. Always verify amounts and intervals in `test_mode` before switching to `live_mode`.
+
+---
+
+## Database Setup
+
+- **Local Development:** Leave `DATABASE_URL` unset. Embedded **PGlite** initializes automatically on first boot.
+- **Production (Supabase Postgres):**
+  1. Set `DATABASE_URL` in `.env.local` (use the Supabase **Transaction Pooler** connection string on port `6543`).
+  2. Apply the schema and Row-Level Security policies:
+     ```bash
+     node --env-file=.env.local setup-db.mjs
+     ```
+     *(Or run `src/server/database/schema.sql` followed by `src/server/database/rls.sql` manually in the Supabase SQL Editor.)*
+
+Existing Postgres deployments should apply updated schema migrations before deploying app updates (`restaurants.business_root_id` powers multi-branch switching while keeping existing venue IDs and QR codes valid).
+
+---
 
 ## Deploy
 
-- **App:** Vercel or any Node host that can run `next start` (SSE). Env: `JWT_SECRET`, optional `DATABASE_URL`, and Dodo test keys while validating billing.
-- **Database:** Unset `DATABASE_URL` for local PGlite. Production: Supabase Postgres. Apply `src/server/database/schema.sql` then `rls.sql`.
+- **App Hosting:** Deploy on **Vercel** or any Node.js host running `npm run start`.
+  - API routes live at `/api/*` on the same origin.
+  - Note: Kitchen live updates use **Server-Sent Events (SSE)**. While Vercel works for pilots/low traffic, a persistent Node process (`npm run start` on Railway, Render, or a VPS) avoids serverless SSE timeouts during heavy service.
+- **Production Checklist:**
+  1. Set `JWT_SECRET`, `DATABASE_URL`, `APP_PUBLIC_URL`, and `TRIAL_DAYS=45`.
+  2. Run `setup-db.mjs` against your production Supabase database.
+  3. Configure `RESEND_API_KEY` + `PASSWORD_RESET_FROM` for password reset delivery.
+  4. Validate Dodo Payments in `test_mode`, then switch `DODO_PAYMENTS_ENV=live_mode` with live keys and webhook secret.
 
-## Product bet
+---
 
-See `docs/STRATEGY.md`. The first objective is one real restaurant using this during service, then paying $29/month after the 14-day trial.
+## Product Bet
+
+See `docs/STRATEGY.md`. The first objective is onboarding real independent restaurants onto the **45-day free trial** during live service, proving value on the floor and kitchen before converting to **$29/month**.

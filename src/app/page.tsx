@@ -98,7 +98,7 @@ export default function HomePage() {
     <div className="min-h-screen text-[var(--ink)]">
       {/* Announcement bar */}
       <div className="bg-[var(--chili-dark)] px-4 py-2 text-center text-xs font-medium text-[var(--ticket)]">
-        Free trial · No hardware lock-in · 0% per-order commission{" "}
+        45-day free trial · No hardware lock-in · 0% per-order commission{" "}
         <Link href="/signup" className="ml-1.5 font-semibold underline">
           Start free →
         </Link>
@@ -327,7 +327,7 @@ export default function HomePage() {
                 Two locations cost US${BILLING_PRICES.monthly.amount * 2}/month or US${BILLING_PRICES.yearly.amount * 2}/year when both use the same billing cycle.
               </p>
             </div>
-            <Link href="/signup" className="btn btn-chili mt-6 px-8 py-3">Start free trial</Link>
+            <Link href="/signup" className="btn btn-chili mt-6 px-8 py-3">Start 45-day free trial</Link>
             {!PAYMENTS_ENABLED && <p className="mt-3 text-sm text-[#c9b89a]">Paid subscriptions open after early access.</p>}
           </div>
         </section>
