@@ -1,5 +1,6 @@
 node_modules
 .next
+.next-e2e
 dist
 .data
 .env
@@ -13,3 +14,7 @@ out
 next-env.d.ts
 AGENTS.md
 CLAUDE.md
+test-results
+playwright-report
+blob-report
+playwright/.cache

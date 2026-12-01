@@ -1,0 +1,58 @@
+import { expect, test } from '@playwright/test';
+
+test.describe('Marketing & Signup Flows', () => {
+  test('landing page renders with 45-day trial, interactive product tour, and zero console errors', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (err) => errors.push(err.message));
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') errors.push(msg.text());
+    });
+
+    await page.goto('/');
+    await expect(page.getByRole('heading', { name: /Serve every order on time/i })).toBeVisible();
+    await expect(page.getByText(/45-day free trial/i).first()).toBeVisible();
+
+    // Interactive product tour tabs
+    const tablist = page.getByRole('tablist', { name: 'Product tour' });
+    await expect(tablist).toBeVisible();
+
+    await tablist.getByRole('tab', { name: /Kitchen Display/i }).click();
+    await expect(page.getByRole('heading', { name: /Color-coded timers keep the pass calm/i })).toBeVisible();
+
+    await tablist.getByRole('tab', { name: /Floor & Takeaway/i }).click();
+    await expect(page.getByRole('heading', { name: /Full table service and counter pickup/i })).toBeVisible();
+
+    await tablist.getByRole('tab', { name: /Reports & Tax/i }).click();
+    await expect(page.getByRole('heading', { name: /Local tax math and daily sales/i })).toBeVisible();
+
+    // Comparison section
+    await expect(page.getByRole('heading', { name: /OrderNFlow vs\. legacy restaurant POS/i })).toBeVisible();
+
+    expect(errors).toEqual([]);
+  });
+
+  test('new owner signup creates a venue with 45-day trial', async ({ page }) => {
+    const unique = Date.now();
+    await page.goto('/signup');
+
+    // Step 1-4: click Continue through onboarding wizard
+    for (let step = 0; step < 4; step += 1) {
+      await page.getByRole('button', { name: 'Continue' }).click();
+    }
+
+    await expect(page.getByText(/Your 45-day free trial starts today/i)).toBeVisible();
+
+    await page.getByLabel(/Business name/i).fill(`Test Cafe ${unique}`);
+    await page.getByLabel(/First name/i).fill('Aarav');
+    await page.getByLabel(/Last name/i).fill('Mehta');
+    await page.getByLabel(/Email/i).fill(`aarav.${unique}@ordernflow.test`);
+    await page.getByLabel(/Password/i).fill('TestPass123!');
+    await page.getByRole('checkbox').check();
+    await page.getByRole('button', { name: /Launch my venue/i }).click();
+
+    await expect(page).toHaveURL(/\/app/);
+    await expect(page.getByText(`Test Cafe ${unique}`).first()).toBeVisible();
+    const health = await page.request.get('/api/health');
+    expect((await health.json()).trialDays).toBe(45);
+  });
+});
