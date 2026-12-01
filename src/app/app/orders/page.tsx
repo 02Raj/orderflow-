@@ -7,6 +7,7 @@ import { EmptyState, PageHeader } from "@/components/ui";
 import { ThermalPrintSheet } from "@/components/thermal-print-sheet";
 import { TableBills } from "@/components/table-bills";
 import { api, formatElapsed, formatMoney } from "@/lib/api";
+import { resolvePaymentMethods } from "@/lib/payment-methods";
 import { getToken, getUser } from "@/lib/session";
 import { MenuItem, Order, OrderItem, Restaurant } from "@/lib/types";
 import { elapsedFrom, syncIsStale, ticketStatusLabel, useNow, useOrderStream } from "@/lib/use-order-stream";
@@ -321,9 +322,9 @@ export default function OrdersPage() {
           </label> : <label className="block text-sm">Payment method
             <select name="method" required defaultValue="" className="field mt-1">
               <option value="" disabled>Choose method</option>
-              <option value="cash">Cash</option>
-              <option value="card_terminal">Card terminal</option>
-              <option value="upi">UPI</option>
+              {resolvePaymentMethods(restaurant?.paymentMethods, restaurant?.countryCode).map((m) => (
+                <option key={m.id} value={m.id}>{m.label}</option>
+              ))}
             </select>
           </label>}
           {actionError && <p role="alert" className="text-sm text-[var(--chili-dark)]">{actionError}</p>}

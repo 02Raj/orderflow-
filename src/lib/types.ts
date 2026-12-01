@@ -30,6 +30,7 @@ export interface Restaurant {
   closingTime: string | null;
   kitchenTargetMinutes?: number | null;
   kitchenUrgentMinutes?: number | null;
+  paymentMethods?: import('./payment-methods').PaymentMethodOption[] | null;
 }
 
 export interface MenuModifier {

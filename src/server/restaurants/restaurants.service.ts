@@ -4,6 +4,7 @@ import { AuditService } from '../audit/audit.service';
 import { AuthenticatedUser } from '../common/types';
 import { resolveRegion } from '../auth/tax-regions';
 import { isOrderingSchedule, WEEKDAYS, type OrderingSchedule } from '../../lib/ordering-hours';
+import { slugifyPaymentMethod, type PaymentMethodOption } from '../../lib/payment-methods';
 
 export interface Restaurant {
   id: string;
@@ -27,6 +28,7 @@ export interface Restaurant {
   closingTime: string | null;
   kitchenTargetMinutes: number | null;
   kitchenUrgentMinutes: number | null;
+  paymentMethods: PaymentMethodOption[] | null;
 }
 
 const SELECT = `
@@ -50,7 +52,8 @@ const SELECT = `
          opening_time as "openingTime",
          closing_time as "closingTime",
          kitchen_target_minutes as "kitchenTargetMinutes",
-         kitchen_urgent_minutes as "kitchenUrgentMinutes"
+         kitchen_urgent_minutes as "kitchenUrgentMinutes",
+         payment_methods as "paymentMethods"
   from restaurants`;
 
 export class RestaurantsService {
@@ -71,6 +74,36 @@ export class RestaurantsService {
     }
     await this.db.query('update restaurants set kitchen_target_minutes = $2, kitchen_urgent_minutes = $3 where id = $1',
       [user.restaurantId, target, urgent]);
+    return this.findById(user.restaurantId);
+  }
+
+  async setPaymentMethods(user: AuthenticatedUser, methods: unknown) {
+    if (methods === null) {
+      await this.db.query('update restaurants set payment_methods = null where id = $1', [user.restaurantId]);
+      return this.findById(user.restaurantId);
+    }
+    if (!Array.isArray(methods) || methods.length < 1 || methods.length > 15) {
+      throw new BadRequestException('Keep between 1 and 15 payment methods.');
+    }
+    const normalized: PaymentMethodOption[] = [];
+    const seen = new Set<string>();
+    for (const entry of methods) {
+      const label = typeof (entry as { label?: unknown })?.label === 'string'
+        ? (entry as { label: string }).label.trim().slice(0, 40)
+        : '';
+      const rawId = typeof (entry as { id?: unknown })?.id === 'string'
+        ? (entry as { id: string }).id
+        : label;
+      const id = slugifyPaymentMethod(rawId || label);
+      if (!label || !id) throw new BadRequestException('Each payment method needs a name.');
+      if (seen.has(id)) throw new BadRequestException(`Duplicate payment method "${label}".`);
+      seen.add(id);
+      normalized.push({ id, label });
+    }
+    await this.db.query('update restaurants set payment_methods = $2::jsonb where id = $1', [
+      user.restaurantId,
+      JSON.stringify(normalized),
+    ]);
     return this.findById(user.restaurantId);
   }
 

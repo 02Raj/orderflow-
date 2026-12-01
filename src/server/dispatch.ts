@@ -274,6 +274,12 @@ export async function dispatch(request: NextRequest, segments: string[]): Promis
       return json(await svc.restaurants.setKitchenTargets(user!, body?.targetMinutes, body?.forgottenMinutes));
     }
 
+    if (method === 'PATCH' && path === '/restaurant/payment-methods') {
+      assertRole(user!, 'owner');
+      const body = await readJson<{ methods: unknown }>(request);
+      return json(await svc.restaurants.setPaymentMethods(user!, body?.methods ?? null));
+    }
+
     if (method === 'PATCH' && path === '/restaurant') {
       assertRole(user!, 'owner');
       const body = await readJson<Record<string, unknown>>(request);

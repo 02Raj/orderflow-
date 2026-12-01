@@ -2,13 +2,12 @@
 
 import { useCallback, useRef, useState } from "react";
 import { api, formatMoney } from "@/lib/api";
+import { resolvePaymentMethods } from "@/lib/payment-methods";
 import { getToken } from "@/lib/session";
 import { tableBillVersion } from "@/lib/table-bill";
 import type { Order, Restaurant } from "@/lib/types";
 import { ticketStatusLabel } from "@/lib/use-order-stream";
 import { ThermalPrintSheet, type PrintableTicket } from "./thermal-print-sheet";
-
-const PAYMENT_OPTIONS = [["cash", "Cash"], ["card_terminal", "Card terminal"], ["upi", "UPI"]];
 
 export function TableBills({ orders, restaurant, stale, refresh }: {
   orders: Order[];
@@ -26,6 +25,7 @@ export function TableBills({ orders, restaurant, stale, refresh }: {
   const submitting = useRef(false);
   const finishPrinting = useCallback(() => setPrinting(null), []);
   const money = (amount: number) => formatMoney(amount, restaurant?.currency ?? "USD", restaurant?.locale);
+  const paymentOptions = resolvePaymentMethods(restaurant?.paymentMethods, restaurant?.countryCode);
   const tables = new Map<string, Order[]>();
   const history = new Map<string, Order>();
   for (const order of orders) {
@@ -144,13 +144,13 @@ export function TableBills({ orders, restaurant, stale, refresh }: {
             {balance > 0 && <><label className="block text-sm">Payment received via
               <select name="method" required defaultValue="" className="field mt-1">
                 <option value="" disabled>Choose method after receiving payment</option>
-                {PAYMENT_OPTIONS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+                {paymentOptions.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
               </select>
             </label>
             {balance > 1 && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={splitPayment} onChange={(event) => setSplitPayment(event.target.checked)} /> Split between two methods</label>}
             {splitPayment && <div className="grid gap-2 sm:grid-cols-2">
               <label className="block text-sm">Second method<select name="secondMethod" required defaultValue="" className="field mt-1">
-                <option value="" disabled>Choose method</option>{PAYMENT_OPTIONS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+                <option value="" disabled>Choose method</option>{paymentOptions.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
               </select></label>
               <label className="block text-sm">Amount on second method<input name="secondAmount" type="number" required min="0.01" max={(balance - 1) / 100} step="0.01" className="field mt-1" /></label>
             </div>}</>}

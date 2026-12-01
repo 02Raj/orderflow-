@@ -2,6 +2,7 @@
 
 import { EmptyState, PageHeader } from "@/components/ui";
 import { api, formatMoney } from "@/lib/api";
+import { formatPaymentMethodLabel } from "@/lib/payment-methods";
 import { getToken } from "@/lib/session";
 import { FormEvent, useEffect, useState } from "react";
 
@@ -28,7 +29,7 @@ function todayIso() {
 }
 
 function methodLabel(method: string) {
-  return ({ cash: "Cash", card_terminal: "Card terminal", upi: "UPI" } as Record<string, string>)[method] ?? method;
+  return formatPaymentMethodLabel(method);
 }
 
 function csvCell(value: string | number) {

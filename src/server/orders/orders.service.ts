@@ -9,8 +9,13 @@ import { computeTotals } from '../common/money';
 import { modifierSelectionError } from '../../lib/modifiers';
 import type { ModifierGroup } from '../../lib/types';
 import { tableBillVersion } from '../../lib/table-bill';
+import { resolvePaymentMethods } from '../../lib/payment-methods';
 
-const PAYMENT_METHODS = ['cash', 'card_terminal', 'upi'];
+const LEGACY_PAYMENT_METHODS = ['cash', 'card_terminal', 'upi'];
+
+function isMethodSlug(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-z0-9_]{1,40}$/.test(value);
+}
 
 export interface CreateOrderLine {
   menuItemId: string;
@@ -173,14 +178,18 @@ export class OrdersService {
 
   async closeTableBill(user: AuthenticatedUser, sessionId: string, version: unknown, method: unknown, split?: unknown) {
     if (!/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(sessionId)) throw new NotFoundException('Table bill not found');
-    if (typeof version !== 'string' || (method !== null && (typeof method !== 'string' || !PAYMENT_METHODS.includes(method)))) {
+    if (typeof version !== 'string' || (method !== null && !isMethodSlug(method))) {
       throw new BadRequestException('Confirm the bill and choose a payment method for any outstanding balance.');
     }
     const second = split as { method?: unknown; amountMinor?: unknown } | null | undefined;
-    if (second != null && (typeof second.method !== 'string' || !PAYMENT_METHODS.includes(second.method) || second.method === method ||
+    if (second != null && (!isMethodSlug(second.method) || second.method === method ||
         typeof second.amountMinor !== 'number' || !Number.isSafeInteger(second.amountMinor) || second.amountMinor <= 0)) {
       throw new BadRequestException('Choose a different second method and enter its payment amount.');
     }
+    await this.assertMethodsAllowed(user.restaurantId, [
+      method as string | null,
+      typeof second?.method === 'string' ? second.method : null,
+    ]);
 
     const orderIds = await this.db.transaction(async (tx) => {
       // New tickets and bill closure use the same table lock.
@@ -406,10 +415,26 @@ export class OrdersService {
     return this.correctItem(user, orderId, itemId, { quantity: line.quantity, expectedQuantity: 0, reason }, line);
   }
 
+  private async assertMethodsAllowed(restaurantId: string, methods: Array<string | null | undefined>) {
+    const needed = methods.filter((m): m is string => Boolean(m));
+    if (!needed.length) return;
+    const restaurant = await this.restaurants.findById(restaurantId);
+    const allowed = new Set([
+      ...LEGACY_PAYMENT_METHODS,
+      ...resolvePaymentMethods(restaurant.paymentMethods, restaurant.countryCode).map((m) => m.id),
+    ]);
+    for (const method of needed) {
+      if (!allowed.has(method)) {
+        throw new BadRequestException('Choose an active payment method for this venue.');
+      }
+    }
+  }
+
   async recordPayment(user: AuthenticatedUser, orderId: string, method: string, expectedTotal: number) {
-    if (!PAYMENT_METHODS.includes(method) || !Number.isInteger(expectedTotal) || expectedTotal <= 0) {
+    if (!isMethodSlug(method) || !Number.isInteger(expectedTotal) || expectedTotal <= 0) {
       throw new BadRequestException('Choose a payment method and confirm the ticket total.');
     }
+    await this.assertMethodsAllowed(user.restaurantId, [method]);
     await this.db.transaction(async (tx) => {
       const order = await tx.one<{ status: string; paid: number; total: number; sessionId: string | null }>(
         'select status, paid_minor as paid, total_minor as total, table_session_id as "sessionId" from orders where id = $1 and restaurant_id = $2 for update',

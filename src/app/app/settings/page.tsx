@@ -5,6 +5,7 @@ import { OrderingScheduleEditor } from "@/components/ordering-schedule";
 import { api, formatMoney } from "@/lib/api";
 import { getToken, saveSession, type SessionUser } from "@/lib/session";
 import { readKitchenTargets } from "@/lib/kitchen-targets";
+import { resolvePaymentMethods, slugifyPaymentMethod, type PaymentMethodOption } from "@/lib/payment-methods";
 import { computeTotals, formatTaxRate, taxGuestHint } from "@/lib/tax";
 import { PAYMENTS_ENABLED } from "@/lib/payments";
 import { billingPriceLabel, type BillingInterval } from "@/lib/billing-prices";
@@ -43,6 +44,10 @@ export default function SettingsPage() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [pwSaving, setPwSaving] = useState(false);
   const [pwMessage, setPwMessage] = useState("");
+  const [newMethodLabel, setNewMethodLabel] = useState("");
+  const [pmBusy, setPmBusy] = useState(false);
+  const [pmMessage, setPmMessage] = useState("");
+  const [pmError, setPmError] = useState("");
   const [pwError, setPwError] = useState("");
   const [saved, setSaved] = useState(false);
   const [rateInput, setRateInput] = useState("");
@@ -213,6 +218,27 @@ export default function SettingsPage() {
       setPwError(error instanceof Error ? error.message : "Could not update password.");
     } finally {
       setPwSaving(false);
+    }
+  }
+
+  async function saveMethods(next: PaymentMethodOption[] | null, msg: string) {
+    const token = getToken();
+    if (!token || !restaurant) return;
+    setPmBusy(true);
+    setPmError("");
+    setPmMessage("");
+    try {
+      const updated = await api<Restaurant>("/restaurant/payment-methods", {
+        method: "PATCH",
+        token,
+        json: { methods: next },
+      });
+      setRestaurant(updated);
+      setPmMessage(msg);
+    } catch (failure) {
+      setPmError(failure instanceof Error ? failure.message : "Could not update payment methods.");
+    } finally {
+      setPmBusy(false);
     }
   }
 
@@ -461,6 +487,72 @@ export default function SettingsPage() {
           {billingError && <p role="alert" className="mt-3 text-sm text-[var(--chili-dark)]">{billingError}</p>}
         </div>
         ) : null}
+        <div className="card p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="display text-2xl">Payment methods</h2>
+              <p className="mt-1 text-xs leading-5 text-[var(--ink-soft)]">
+                Shown when staff record ticket or table payments. Pre-filled for {restaurant.countryCode}.
+              </p>
+            </div>
+            {restaurant.paymentMethods && (
+              <button
+                type="button"
+                disabled={pmBusy}
+                onClick={() => void saveMethods(null, "Reset to country defaults.")}
+                className="text-xs font-semibold underline"
+              >
+                Reset defaults
+              </button>
+            )}
+          </div>
+          <ul className="mt-4 divide-y divide-[var(--rule)] text-sm">
+            {resolvePaymentMethods(restaurant.paymentMethods, restaurant.countryCode).map((m, _, list) => (
+              <li key={m.id} className="flex items-center justify-between py-2">
+                <span className="font-medium">{m.label}</span>
+                {list.length > 1 && (
+                  <button
+                    type="button"
+                    disabled={pmBusy}
+                    onClick={() => void saveMethods(list.filter((item) => item.id !== m.id), `Removed ${m.label}.`)}
+                    className="text-xs text-[var(--chili-dark)] underline"
+                  >
+                    Remove
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+          <form
+            className="mt-4 flex gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const label = newMethodLabel.trim();
+              const id = slugifyPaymentMethod(label);
+              if (!label || !id) return;
+              const current = resolvePaymentMethods(restaurant.paymentMethods, restaurant.countryCode);
+              if (current.some((m) => m.id === id)) {
+                setPmError(`"${label}" is already in the list.`);
+                return;
+              }
+              setNewMethodLabel("");
+              void saveMethods([...current, { id, label }], `Added ${label}.`);
+            }}
+          >
+            <input
+              className="field flex-1"
+              maxLength={40}
+              placeholder="e.g. STC Pay, Voucher, Tabby"
+              value={newMethodLabel}
+              onChange={(event) => setNewMethodLabel(event.target.value)}
+            />
+            <button disabled={pmBusy || !newMethodLabel.trim()} className="btn btn-ink shrink-0">
+              Add
+            </button>
+          </form>
+          {pmError && <p role="alert" className="mt-3 text-xs text-[var(--chili-dark)]">{pmError}</p>}
+          {pmMessage && <p role="status" className="mt-3 text-xs text-[var(--sage)]">{pmMessage}</p>}
+        </div>
         <form onSubmit={savePassword} className="card p-5">
           <h2 className="display text-2xl">Password &amp; security</h2>
           <p className="mt-1 text-xs leading-5 text-[var(--ink-soft)]">
