@@ -11,6 +11,7 @@ export function SiteFooter() {
           data
         </span>
         <nav className="flex flex-wrap gap-4">
+          <Link href="/help">Setup help</Link>
           <Link href="/privacy">Privacy</Link>
           <Link href="/terms">Terms</Link>
           <Link href="/dpa">DPA</Link>

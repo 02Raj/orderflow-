@@ -1,6 +1,7 @@
 "use client";
 
 import { PageHeader } from "@/components/ui";
+import { OrderingScheduleEditor } from "@/components/ordering-schedule";
 import { api, formatMoney } from "@/lib/api";
 import { getToken, saveSession, type SessionUser } from "@/lib/session";
 import { readKitchenTargets } from "@/lib/kitchen-targets";
@@ -47,6 +48,8 @@ export default function SettingsPage() {
   const [rateInput, setRateInput] = useState("");
   const [orderingSaving, setOrderingSaving] = useState(false);
   const [orderingMessage, setOrderingMessage] = useState("");
+  const [pickupSaving, setPickupSaving] = useState(false);
+  const [pickupMessage, setPickupMessage] = useState("");
   const [targetMessage, setTargetMessage] = useState("");
   const [targetSaving, setTargetSaving] = useState(false);
   const [target, setTarget] = useState("");
@@ -118,20 +121,20 @@ export default function SettingsPage() {
     if (region) setRateInput((region.taxRateBp / 100).toString());
   }
 
-  async function subscribe() {
+  async function openBilling(action: "checkout" | "portal") {
     const token = getToken();
     if (!token || billingBusy) return;
     setBillingBusy(true);
     setBillingError("");
     try {
-      const res = await api<{ url: string }>("/billing/checkout", {
+      const res = await api<{ url: string }>(`/billing/${action}`, {
         method: "POST",
         token,
-        json: { interval: billingInterval },
+        ...(action === "checkout" ? { json: { interval: billingInterval } } : {}),
       });
       window.location.assign(res.url);
     } catch (error) {
-      setBillingError(error instanceof Error ? error.message : "Checkout could not be opened.");
+      setBillingError(error instanceof Error ? error.message : "Billing could not be opened.");
       setBillingBusy(false);
     }
   }
@@ -154,11 +157,29 @@ export default function SettingsPage() {
         },
       });
       setRestaurant(updated);
-      setOrderingMessage("QR ordering settings saved.");
+      setOrderingMessage("Guest ordering settings saved.");
     } catch (error) {
       setOrderingMessage(error instanceof Error ? error.message : "Could not save ordering settings.");
     } finally {
       setOrderingSaving(false);
+    }
+  }
+
+  async function togglePickup() {
+    const token = getToken();
+    if (!token || !restaurant || pickupSaving) return;
+    setPickupSaving(true);
+    setPickupMessage("");
+    try {
+      const updated = await api<Restaurant>("/restaurant/ordering", {
+        method: "PATCH", token, json: { pickupEnabled: !restaurant.pickupEnabled },
+      });
+      setRestaurant((current) => current ? { ...current, pickupEnabled: updated.pickupEnabled } : current);
+      setPickupMessage(updated.pickupEnabled ? "Pickup orders are enabled." : "Pickup orders are paused.");
+    } catch (error) {
+      setPickupMessage(error instanceof Error ? error.message : "Could not change pickup settings.");
+    } finally {
+      setPickupSaving(false);
     }
   }
 
@@ -341,7 +362,7 @@ export default function SettingsPage() {
             {targetMessage && <p role="status" className="text-sm">{targetMessage}</p>}
           </form>
           <div className="card p-5">
-            <h2 className="display text-2xl">QR ordering</h2>
+            <h2 className="display text-2xl">Guest ordering</h2>
             <p className="mt-2 text-sm text-[var(--ink-soft)]">
               Pause guest orders instantly. Staff can still take orders while paused.
             </p>
@@ -351,11 +372,11 @@ export default function SettingsPage() {
               onClick={() => saveOrdering(!restaurant.orderingPaused, false)}
               className={`btn mt-4 w-full ${restaurant.orderingPaused ? "btn-chili" : "btn-ink"}`}
             >
-              {restaurant.orderingPaused ? "Resume QR ordering" : "Pause QR ordering"}
+              {restaurant.orderingPaused ? "Resume guest ordering" : "Pause guest ordering"}
             </button>
             <p className="mt-4 text-sm font-semibold">Daily guest ordering hours</p>
             <p className="mt-1 text-xs text-[var(--ink-soft)]">
-              Times use your venue timezone. Leave both blank to accept QR orders all day.
+              Times use your venue timezone. Leave both blank to accept guest orders all day.
             </p>
             <div className="mt-3 grid grid-cols-2 gap-3">
               <label className="text-sm">Opens
@@ -370,6 +391,28 @@ export default function SettingsPage() {
             <button type="button" className="btn btn-ghost mt-3 w-full" disabled={orderingSaving}
               onClick={() => saveOrdering()}>Save hours</button>
             {orderingMessage ? <p className="mt-2 text-xs" role="status">{orderingMessage}</p> : null}
+            <OrderingScheduleEditor key={restaurant.id} venue={restaurant} onSaved={(updated) => {
+              setRestaurant((current) => current ? { ...current, orderingSchedule: updated.orderingSchedule } : current);
+            }} />
+          </div>
+          <div className="card p-5">
+            <h2 className="display text-2xl">Online pickup</h2>
+            <p className="mt-2 text-sm text-[var(--ink-soft)]">Share a menu link so customers can order ahead and pay at the counter. Pickup follows your guest ordering hours.</p>
+            <button type="button" className="btn btn-ink mt-3" disabled={pickupSaving} onClick={togglePickup}>
+              {restaurant.pickupEnabled ? "Turn pickup orders off" : "Turn pickup orders on"}
+            </button>
+            {restaurant.pickupEnabled && <div className="mt-3 flex flex-wrap gap-2">
+              <a className="btn btn-ghost" href={`/pickup/${restaurant.slug}`} target="_blank" rel="noreferrer">Open pickup menu</a>
+              <button type="button" className="btn btn-ghost" onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(new URL(`/pickup/${restaurant.slug}`, window.location.origin).href);
+                  setPickupMessage("Pickup link copied.");
+                } catch {
+                  setPickupMessage("Open the pickup menu and copy the address from your browser.");
+                }
+              }}>Copy pickup link</button>
+            </div>}
+            {pickupMessage && <p className="mt-2 text-sm" role="status">{pickupMessage}</p>}
           </div>
         {PAYMENTS_ENABLED ? (
         <div id="billing" className="card scroll-mt-4 p-5">
@@ -383,6 +426,8 @@ export default function SettingsPage() {
               {billing.status === "active" && (
                 <p className="mt-1 text-sm text-[var(--ink-soft)]">{billing.priceLabel}</p>
               )}
+              {billing.portalAvailable && <button type="button" className="btn btn-ink mt-3" disabled={billingBusy}
+                onClick={() => openBilling("portal")}>{billingBusy ? "Opening…" : "Manage subscription and invoices"}</button>}
               {billing.mockMode ? (
                 <p className="mt-3 text-xs text-[var(--ink-soft)]">
                   Payment keys are not set. Checkout uses a local mock so you can test the trial →
@@ -405,7 +450,7 @@ export default function SettingsPage() {
                         ))}
                       </select>
                     </label>
-                    <button type="button" onClick={subscribe} disabled={billingBusy} className="btn btn-chili mt-5 w-full py-3">
+                    <button type="button" onClick={() => openBilling("checkout")} disabled={billingBusy} className="btn btn-chili mt-5 w-full py-3">
                       {billingBusy ? "Opening checkout…" : "Continue to checkout"}
                     </button>
                   </>

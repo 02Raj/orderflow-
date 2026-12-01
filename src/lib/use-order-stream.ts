@@ -64,7 +64,7 @@ export function useOrderStream(activeOnly = false, includeOpenBills = false) {
     const token = getToken();
     if (!token) return;
     let cancelled = false;
-    let source: EventSource | null = null;
+    const stream = new AbortController();
     let reconnectId: number | undefined;
     let retry = 0;
     let initialized = false;
@@ -132,45 +132,83 @@ export function useOrderStream(activeOnly = false, includeOpenBills = false) {
     };
     refreshSnapshot.current = refresh;
 
-    const startSse = () => {
-      const url = `${API_BASE}/orders/stream?access_token=${encodeURIComponent(token)}`;
-      source = new EventSource(url);
-      source.addEventListener("ready", () => {
-        setConnected(true);
-        retry = 0;
-        void load();
-      });
-      const handle = (type: string) => (ev: MessageEvent) => {
-        try {
-          merge(JSON.parse(ev.data) as Order, type);
-        } catch {
-          /* ignore malformed */
+    const consumeEvent = (frame: string) => {
+      const [event, data] = frame.split("\n");
+      switch (event) {
+        case "event: ready":
+          setConnected(true);
+          retry = 0;
+          refresh();
+          break;
+        case "event: order:created":
+        case "event: order:updated":
+          if (!data?.startsWith("data: ")) return;
+          try {
+            merge(JSON.parse(data.slice(6)) as Order, event.slice(13));
+          } catch {
+            // The next snapshot recovers a malformed event.
+          }
+          break;
+        case "event: order:invalidated":
+          refresh();
+          break;
+      }
+    };
+
+    const startSse = async () => {
+      const connection = new AbortController();
+      let idle = window.setTimeout(() => connection.abort(), 25_000);
+      let retryConnection = true;
+      try {
+        const response = await fetch(`${API_BASE}/orders/stream`, {
+          headers: { Accept: "text/event-stream", Authorization: `Bearer ${token}` },
+          cache: "no-store",
+          signal: AbortSignal.any([stream.signal, connection.signal]),
+        });
+        if (response.status === 401 || response.status === 403) {
+          retryConnection = false;
+          return;
         }
-      };
-      source.addEventListener("order:created", handle("created"));
-      source.addEventListener("order:updated", handle("updated"));
-      source.addEventListener("order:invalidated", refresh);
-      source.onerror = () => {
-        source?.close();
-        source = null;
-        if (cancelled) return;
-        setConnected(false);
-        void load();
-        const wait = Math.min(8000, 800 * 2 ** retry++);
-        reconnectId = window.setTimeout(() => {
-          if (!cancelled) startSse();
-        }, wait);
-      };
+        if (!response.ok || !response.body) return;
+        const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+        let buffer = "";
+        while (!cancelled) {
+          const chunk = await reader.read();
+          if (chunk.done || cancelled) break;
+          window.clearTimeout(idle);
+          idle = window.setTimeout(() => connection.abort(), 25_000);
+          buffer += chunk.value;
+          let boundary = buffer.indexOf("\n\n");
+          while (boundary !== -1) {
+            consumeEvent(buffer.slice(0, boundary));
+            buffer = buffer.slice(boundary + 2);
+            boundary = buffer.indexOf("\n\n");
+          }
+        }
+      } catch {
+        // Snapshot polling continues while the live connection is unavailable.
+      } finally {
+        window.clearTimeout(idle);
+        connection.abort();
+        if (!cancelled) {
+          setConnected(false);
+          void load();
+          if (retryConnection) {
+            const wait = Math.min(8000, 800 * 2 ** retry++);
+            reconnectId = window.setTimeout(() => void startSse(), wait);
+          }
+        }
+      }
     };
 
     const pollId = window.setInterval(load, POLL_MS);
     window.addEventListener("online", refresh);
     void load();
-    startSse();
+    void startSse();
 
     return () => {
       cancelled = true;
-      source?.close();
+      stream.abort();
       inFlight?.abort();
       window.clearTimeout(reconnectId);
       window.clearInterval(pollId);

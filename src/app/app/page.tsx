@@ -14,6 +14,7 @@ export default function FloorPage() {
   const [pickupBusy, setPickupBusy] = useState<string | null>(null);
   const [pickupMessage, setPickupMessage] = useState("");
   const [pickupError, setPickupError] = useState("");
+  const [screens, setScreens] = useState<{ online: number; recent: number } | null>(null);
   const now = useNow();
 
   useEffect(() => {
@@ -22,6 +23,21 @@ export default function FloorPage() {
     import("@/lib/api").then(({ api }) =>
       api<Restaurant>("/restaurant", { token }).then(setRestaurant),
     );
+  }, []);
+
+  useEffect(() => {
+    const token = getToken();
+    if (!token) return;
+    const controller = new AbortController();
+    function checkScreens() {
+      void api<{ online: number; recent: number }>("/orders/kitchen-screens", {
+        token, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]),
+      }).then((value) => { if (!controller.signal.aborted) setScreens(value); })
+        .catch(() => { if (!controller.signal.aborted) setScreens(null); });
+    }
+    checkScreens();
+    const interval = window.setInterval(checkScreens, 15_000);
+    return () => { controller.abort(); window.clearInterval(interval); };
   }, []);
 
   const currency = restaurant?.currency ?? "USD";
@@ -85,6 +101,11 @@ export default function FloorPage() {
             </ul>
           </div>
         ) : null}
+        {!stale && screens && screens.recent > 0 && screens.online === 0 && (
+          <p role="alert" className="mt-4 rounded-xl bg-[#fff4d6] p-3 text-sm">
+            No kitchen screen has checked in recently. Open the board in the kitchen and confirm new tickets with staff.
+          </p>
+        )}
         {!ready ? (
           <SkeletonGrid />
         ) : (
@@ -110,7 +131,10 @@ export default function FloorPage() {
 
             <div className="mt-6 grid items-start gap-6 lg:grid-cols-2">
               <section aria-labelledby="pickup-heading" className="card p-5">
-                <h2 id="pickup-heading" className="display text-2xl">Ready for pickup</h2>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 id="pickup-heading" className="display text-2xl">Ready for pickup</h2>
+                  <Link href="/pickup-display" className="text-sm font-semibold underline">Open pickup display</Link>
+                </div>
                 {pickupError && <p role="alert" className="mt-2 text-sm text-[var(--chili-dark)]">{pickupError}</p>}
                 {pickupMessage && <p role="status" className="mt-2 text-sm">{pickupMessage}</p>}
                 {pickups.length === 0 ? (

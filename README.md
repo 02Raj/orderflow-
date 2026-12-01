@@ -8,7 +8,7 @@ A single **Next.js** app (UI + `/api` route handlers) built for fast service wit
 
 ## Core Features
 
-- **Guest QR & Takeaway Ordering:** Table-specific QR menus, modifiers (optional & required), 86 (out-of-stock) syncing, and takeaway pickup tokens.
+- **Guest QR & Pickup Ordering:** Table-specific QR menus, required/optional modifiers, checkout review when prices or options change, and an opt-in pickup menu that guests can open from a shared link. Pickup orders use the existing counter payment flow.
 - **Live Kitchen & Floor Boards:** Real-time ticket flow (`new` → `served` / `cancelled`), line-item readiness (`pending` → `ready`), pause guest orders toggle, and opening-hours enforcement in the venue's local timezone.
 - **Menu & Table Management:** Category organization, bulk paste-import menu builder, area grouping, QR token rotation, and multi-branch switching (**Manage locations**).
 - **Staff & Role Access:** Owner, manager, floor, and kitchen station logins scoped per location, plus password change and token-based reset.
@@ -109,6 +109,8 @@ Existing Postgres deployments should apply updated schema migrations before depl
 
 Run `node --env-file=.env.local setup-db.mjs` before deploying table bills and kitchen stations to an existing Postgres database. New dine-in tickets open or join a table bill automatically. Existing tickets can still be settled individually. In Menu, use **Assign station** on an item, then select that station on the Kitchen screen.
 
+The same schema update adds online pickup, ordering schedules, kitchen screen check-ins, and the public product demo. Turn on pickup in **Settings → Online pickup** and copy the venue's link. Set split shifts and holidays in **Settings → Guest ordering → Weekly hours and closures**. The no-signup demo at `/demo` uses short-lived sample sessions with no venue data.
+
 The demo is enabled in development and off by default in production. Set `NEXT_PUBLIC_DEMO_DEPLOYMENT=true` at build and runtime only on a separate demo deployment with a dedicated database.
 
 ---
@@ -123,6 +125,7 @@ The demo is enabled in development and off by default in production. Set `NEXT_P
   2. Run `setup-db.mjs` against your production Supabase database.
   3. Configure `RESEND_API_KEY` + `PASSWORD_RESET_FROM` for password reset delivery.
   4. Validate Dodo Payments in `test_mode`, then switch `DODO_PAYMENTS_ENV=live_mode` with live keys and webhook secret.
+  5. Confirm subscription changes and invoice access in the provider portal. With Stripe, enable the relevant billing portal features in the Stripe dashboard.
 
 ---
 

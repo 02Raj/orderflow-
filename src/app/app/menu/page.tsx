@@ -209,6 +209,51 @@ export default function MenuPage() {
                   </ul>
                 </section>
               ))}
+              {items.some((item) => !item.categoryId || !categories.some((c) => c.id === item.categoryId)) && (
+                <section className="card p-5">
+                  <h2 className="display border-b border-[var(--rule)] pb-2 text-xl">Other dishes</h2>
+                  <ul>
+                    {items
+                      .filter((item) => !item.categoryId || !categories.some((c) => c.id === item.categoryId))
+                      .map((item) => (
+                        <li key={item.id} className="flex items-start justify-between gap-3 py-3">
+                          <div className="flex gap-3">
+                            {item.imageUrl ? (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img
+                                src={item.imageUrl}
+                                alt=""
+                                className="h-12 w-12 rounded-lg object-cover"
+                              />
+                            ) : null}
+                            <div>
+                              <p className={!item.isAvailable ? "line-through opacity-60" : ""}>
+                                {item.name}
+                              </p>
+                              {item.description ? (
+                                <p className="text-xs text-[var(--ink-soft)]">{item.description}</p>
+                              ) : null}
+                              {item.modifiers?.length ? (
+                                <p className="text-xs text-[var(--ink-soft)]">
+                                  {item.modifiers.map((m) => m.name).join(" · ")}
+                                </p>
+                              ) : null}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-3 text-sm">
+                            <span>{formatMoney(item.priceMinor, currency, restaurant?.locale)}</span>
+                            <button className="min-h-9 text-xs underline" onClick={() => { setStationError(""); setStationItem(item); }}>
+                              {item.prepStation ?? "Assign station"}
+                            </button>
+                            <button className="text-xs font-medium text-[var(--chili)]" onClick={() => toggle(item)}>
+                              {item.isAvailable ? "Mark sold out" : "Available"}
+                            </button>
+                          </div>
+                        </li>
+                      ))}
+                  </ul>
+                </section>
+              )}
             </div>
           )}
         </div>

@@ -3,6 +3,7 @@ import { DatabaseService } from '../database/database.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthenticatedUser } from '../common/types';
 import { resolveRegion } from '../auth/tax-regions';
+import { isOrderingSchedule, WEEKDAYS, type OrderingSchedule } from '../../lib/ordering-hours';
 
 export interface Restaurant {
   id: string;
@@ -20,6 +21,8 @@ export interface Restaurant {
   phone: string | null;
   address: string | null;
   orderingPaused: boolean;
+  pickupEnabled: boolean;
+  orderingSchedule: OrderingSchedule | null;
   openingTime: string | null;
   closingTime: string | null;
   kitchenTargetMinutes: number | null;
@@ -42,6 +45,8 @@ const SELECT = `
          phone,
          address,
          ordering_paused as "orderingPaused",
+         pickup_enabled as "pickupEnabled",
+         ordering_schedule as "orderingSchedule",
          opening_time as "openingTime",
          closing_time as "closingTime",
          kitchen_target_minutes as "kitchenTargetMinutes",
@@ -69,6 +74,12 @@ export class RestaurantsService {
     return this.findById(user.restaurantId);
   }
 
+  async findBySlug(slug: string): Promise<Restaurant> {
+    const restaurant = await this.db.one<Restaurant>(`${SELECT} where slug = $1`, [slug]);
+    if (!restaurant) throw new NotFoundException('Restaurant not found');
+    return restaurant;
+  }
+
   async update(user: AuthenticatedUser, patch: Partial<Restaurant>): Promise<Restaurant> {
     const current = await this.findById(user.restaurantId);
     if (patch.taxRegion) {
@@ -93,6 +104,8 @@ export class RestaurantsService {
       phone: 'phone',
       address: 'address',
       orderingPaused: 'ordering_paused',
+      pickupEnabled: 'pickup_enabled',
+      orderingSchedule: 'ordering_schedule',
       openingTime: 'opening_time',
       closingTime: 'closing_time',
     };
@@ -102,11 +115,15 @@ export class RestaurantsService {
     for (const [key, value] of Object.entries(patch)) {
       const column = columns[key];
       if (!column || value === undefined) continue;
+      if (key === 'pickupEnabled' && typeof value !== 'boolean') throw new BadRequestException('Invalid pickup setting');
+      if (key === 'orderingSchedule' && value !== null && !isOrderingSchedule(value)) {
+        throw new BadRequestException('Enter valid opening and closing times and closure dates. Use midnight to midnight for an all-day window.');
+      }
       if ((key === 'openingTime' || key === 'closingTime') && value !== null &&
           (typeof value !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(value))) {
         throw new BadRequestException('Opening and closing times must use HH:mm');
       }
-      values.push(value);
+      values.push(key === 'orderingSchedule' && value !== null ? JSON.stringify(value) : value);
       updates.push(`${column} = $${values.length}`);
     }
 
@@ -130,8 +147,27 @@ export class RestaurantsService {
   }
 }
 
-export function isOrderingOpen(restaurant: Pick<Restaurant, 'orderingPaused' | 'openingTime' | 'closingTime' | 'timezone'>, now = new Date()): boolean {
+export function isOrderingOpen(restaurant: Pick<Restaurant, 'orderingPaused' | 'openingTime' | 'closingTime' | 'timezone'> & Partial<Pick<Restaurant, 'orderingSchedule'>>, now = new Date()): boolean {
   if (restaurant.orderingPaused) return false;
+  const schedule = restaurant.orderingSchedule;
+  if (schedule?.weekly || schedule?.closedDates.length) {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: restaurant.timezone, weekday: 'long', year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    }).formatToParts(now);
+    const local = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
+    const localDate = `${local.year}-${local.month}-${local.day}`;
+    if (schedule.closedDates.includes(localDate)) return false;
+    const time = `${local.hour}:${local.minute}`;
+    const previousDate = new Date(Date.parse(`${localDate}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+    const previousClosed = schedule.closedDates.includes(previousDate);
+    if (schedule.weekly) {
+      const day = WEEKDAYS.findIndex((name) => name === local.weekday);
+      return schedule.weekly[day].some(({ opens, closes }) => opens === closes || (time >= opens && (opens > closes || time < closes))) ||
+        (!previousClosed && schedule.weekly[(day + 6) % 7].some(({ opens, closes }) => closes < opens && time < closes));
+    }
+    if (previousClosed && restaurant.openingTime && restaurant.closingTime && restaurant.openingTime > restaurant.closingTime && time < restaurant.closingTime) return false;
+  }
   if (!restaurant.openingTime || !restaurant.closingTime) return true;
   const localTime = new Intl.DateTimeFormat('en-GB', {
     timeZone: restaurant.timezone,

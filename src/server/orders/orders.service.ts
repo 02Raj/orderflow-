@@ -17,6 +17,7 @@ export interface CreateOrderLine {
   quantity: number;
   note?: string | null;
   modifierIds?: string[];
+  expectedUnitPriceMinor?: number;
 }
 
 export interface GuestOrderInput {
@@ -28,6 +29,7 @@ export interface GuestOrderInput {
   note?: string | null;
   lines: CreateOrderLine[];
   channel?: 'qr' | 'staff';
+  expectedTotalMinor?: number;
 }
 
 export class OrdersService {
@@ -44,15 +46,16 @@ export class OrdersService {
     if (!existing) OrdersService.buses.set(db, this.events);
   }
 
-  async createGuestOrder(input: GuestOrderInput) {
+  async createGuestOrder(input: GuestOrderInput, beforeCreate?: () => Promise<void>) {
     if (!Array.isArray(input.lines) || !input.lines.length) throw new BadRequestException('Add at least one item');
-    if (!input.clientRef || input.clientRef.length > 120) throw new BadRequestException('Invalid order reference');
+    if (typeof input.clientRef !== 'string' || !input.clientRef || input.clientRef.length > 120) throw new BadRequestException('Invalid order reference');
 
     const existing = await this.db.one<{ id: string }>(
       'select id from orders where restaurant_id = $1 and client_ref = $2',
       [input.restaurantId, input.clientRef],
     );
-    if (existing) return this.findById(input.restaurantId, existing.id);
+    if (existing) return this.findRetriedOrder(input, existing.id);
+    await beforeCreate?.();
 
     const fulfillmentType = input.fulfillmentType ?? 'dine_in';
     if (!['dine_in', 'takeaway'].includes(fulfillmentType)) throw new BadRequestException('Select a valid order type');
@@ -63,7 +66,7 @@ export class OrdersService {
         )
       : null;
     if (fulfillmentType === 'dine_in' && !table) throw new BadRequestException('Choose an active table');
-    if (fulfillmentType === 'takeaway' && !input.customerLabel?.trim()) {
+    if (fulfillmentType === 'takeaway' && (typeof input.customerLabel !== 'string' || !input.customerLabel.trim())) {
       throw new BadRequestException('Add a customer name for takeaway');
     }
 
@@ -78,6 +81,9 @@ export class OrdersService {
       taxRateBp: restaurant.taxRateBp,
       taxInclusive: restaurant.taxInclusive,
     });
+    if (input.expectedTotalMinor !== undefined && input.expectedTotalMinor !== totals.totalMinor) {
+      throw new HttpError(409, 'Your total changed. Review the updated cart before sending.', { error: 'menu_changed' });
+    }
     const createdAt = new Date();
     const businessDate = businessDateFor(createdAt, restaurant.timezone);
     const orderId = randomUUID();
@@ -135,15 +141,24 @@ export class OrdersService {
         'select id from orders where restaurant_id = $1 and client_ref = $2',
         [input.restaurantId, input.clientRef],
       );
-      if (duplicate) return this.findById(input.restaurantId, duplicate.id);
+      if (duplicate) return this.findRetriedOrder(input, duplicate.id);
       throw error;
     }
 
-    if (committedId !== orderId) return this.findById(input.restaurantId, committedId);
+    if (committedId !== orderId) return this.findRetriedOrder(input, committedId);
 
     const saved = await this.findById(input.restaurantId, orderId);
     this.events.emit(`orders:${input.restaurantId}`, { type: 'created', order: saved });
     return saved;
+  }
+
+  private async findRetriedOrder(input: GuestOrderInput, id: string) {
+    const order = await this.findById(input.restaurantId, id);
+    if (order.channel !== (input.channel ?? 'qr') || order.tableId !== (input.tableId ?? null) ||
+        order.fulfillmentType !== (input.fulfillmentType ?? 'dine_in')) {
+      throw new BadRequestException('This order reference belongs to a different ticket.');
+    }
+    return order;
   }
 
   private async openTableSession(tx: QueryClient, restaurantId: string, tableId: string) {
@@ -243,21 +258,27 @@ export class OrdersService {
     return lines.map((line, index) => {
       const ids = idsByLine[index];
       const item = byId.get(line.menuItemId.toLowerCase());
+      const menuChanged = (message: string) => line.expectedUnitPriceMinor === undefined
+        ? new BadRequestException(message)
+        : new HttpError(409, message, { error: 'menu_changed' });
       if (!item || item.archived_at || !item.is_available) {
-        throw new BadRequestException('One of the items is no longer available');
+        throw menuChanged('One of the items is no longer available.');
       }
 
       const modifiers = item.options.filter((option) => ids.includes(option.id));
       if (modifiers.length !== ids.length) {
-        throw new BadRequestException('An option is no longer available. Review the item options and try again.');
+        throw menuChanged('An option is no longer available. Review the item options and try again.');
       }
       const invalid = modifierSelectionError(item.groups, item.options, ids);
-      if (invalid) throw new BadRequestException(`${item.name} · ${invalid}`);
+      if (invalid) throw menuChanged(`${item.name} · ${invalid}`);
       if (!Number.isInteger(line.quantity) || line.quantity < 1 || line.quantity > 99) {
         throw new BadRequestException('Quantity must be between 1 and 99');
       }
       const quantity = line.quantity;
       const unit = item.price_minor + modifiers.reduce((sum, m) => sum + m.price_adjustment_minor, 0);
+      if (line.expectedUnitPriceMinor !== undefined && line.expectedUnitPriceMinor !== unit) {
+        throw menuChanged(`The price of ${item.name} changed.`);
+      }
       return {
         menuItemId: item.id,
         name: item.name,
@@ -302,8 +323,8 @@ export class OrdersService {
     );
   }
 
-  async createStaffOrder(user: AuthenticatedUser, input: GuestOrderInput) {
-    return this.createGuestOrder({ ...input, restaurantId: user.restaurantId, channel: 'staff' });
+  async createStaffOrder(user: AuthenticatedUser, input: GuestOrderInput, beforeCreate?: () => Promise<void>) {
+    return this.createGuestOrder({ ...input, restaurantId: user.restaurantId, channel: 'staff' }, beforeCreate);
   }
 
   async correctItem(user: AuthenticatedUser, orderId: string, itemId: string, patch: {

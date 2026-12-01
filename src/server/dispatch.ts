@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { randomUUID } from 'node:crypto';
 import { dispatchAdmin } from './admin';
 import { userFromToken, type VenueSession } from './jwt';
 import { HttpError, UnauthorizedException, NotFoundException, BadRequestException } from './errors';
@@ -6,6 +7,7 @@ import { assertRole } from './roles';
 import { clientKey, throttle } from './throttle';
 import { assertWritableSubscription } from './subscription';
 import { PAYMENTS_ENABLED } from '../lib/payments';
+import { DEMO_ENABLED, DEMO_SLUG } from '../lib/demo';
 import { getServices } from './services';
 import type { AuthenticatedUser, OrderStatus } from './common/types';
 import { isOrderingOpen, type Restaurant } from './restaurants/restaurants.service';
@@ -21,6 +23,17 @@ const PUBLIC_PATHS = new Set([
   'POST /billing/webhook/stripe',
   'POST /billing/webhook/dodo',
 ]);
+
+const EXISTING_SERVICE_WRITES = [
+  ['POST', '/orders/kitchen-screens'],
+  ['PATCH', '/orders/:id/status'],
+  ['PATCH', '/orders/:id/items/:itemId/status'],
+  ['PATCH', '/orders/:id/items/:itemId/correction'],
+  ['POST', '/orders/:id/payment'],
+  ['POST', '/orders/:id/payment/reversal'],
+  ['POST', '/orders/:id/acknowledge-corrections'],
+  ['POST', '/orders/table-bills/:id/close'],
+];
 
 function isPublic(method: string, path: string) {
   if (PUBLIC_PATHS.has(`${method} ${path}`)) return true;
@@ -57,9 +70,7 @@ async function readJson<T>(request: NextRequest): Promise<T> {
 
 function bearer(request: NextRequest): string | null {
   const header = request.headers.get('authorization');
-  if (header?.startsWith('Bearer ')) return header.slice(7);
-  const query = request.nextUrl.searchParams;
-  return query.get('access_token') || query.get('token');
+  return header?.startsWith('Bearer ') ? header.slice(7) : null;
 }
 
 async function requireUser(request: NextRequest, auth: Awaited<ReturnType<typeof getServices>>['auth']): Promise<VenueSession> {
@@ -100,7 +111,9 @@ export async function dispatch(request: NextRequest, segments: string[]): Promis
       method !== 'GET' &&
       method !== 'HEAD' &&
       !path.startsWith('/billing') &&
-      !path.startsWith('/auth')
+      !path.startsWith('/auth') &&
+      !(method === 'POST' && path === '/orders') &&
+      !EXISTING_SERVICE_WRITES.some(([verb, pattern]) => method === verb && match(path, pattern))
     ) {
       await assertWritableSubscription(svc.billing, user.restaurantId);
     }
@@ -121,6 +134,32 @@ export async function dispatch(request: NextRequest, segments: string[]): Promis
           : 'off',
         trialDays: Number(process.env.TRIAL_DAYS ?? 45),
       });
+    }
+
+    if (method === 'POST' && path === '/public/demo') {
+      throttle(clientKey(request, 'product-demo'), 10, 60);
+      const id = randomUUID();
+      await svc.db.query('delete from product_demo_sessions where expires_at < now()');
+      await svc.db.query('insert into product_demo_sessions (id) values ($1)', [id]);
+      return json({ id }, 201);
+    }
+
+    const demo = match(path, '/public/demo/:id');
+    if (demo && (method === 'GET' || method === 'PATCH')) {
+      if (!/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(demo.id)) throw new NotFoundException('Demo session not found.');
+      if (method === 'PATCH') {
+        throttle(clientKey(request, `product-demo:${demo.id}`), 30, 60);
+        const body = await readJson<{ from?: unknown }>(request);
+        const from = body?.from;
+        if (typeof from !== 'number' || !Number.isInteger(from) || from < 0 || from > 3) throw new BadRequestException('Invalid demo action.');
+        await svc.db.query(
+          'update product_demo_sessions set stage = $2 where id = $1 and stage = $3 and expires_at > now()',
+          [demo.id, (from + 1) % 4, from],
+        );
+      }
+      const session = await svc.db.one<{ stage: number }>('select stage from product_demo_sessions where id = $1 and expires_at > now()', [demo.id]);
+      if (!session) throw new NotFoundException('This demo session ended. Start a new demo.');
+      return json(session);
     }
 
     if (method === 'GET' && path === '/auth/country-presets') {
@@ -245,6 +284,8 @@ export async function dispatch(request: NextRequest, segments: string[]): Promis
       assertRole(user!, 'manager');
       const body = await readJson<{
         orderingPaused?: boolean;
+        pickupEnabled?: boolean;
+        orderingSchedule?: Restaurant['orderingSchedule'];
         openingTime?: string | null;
         closingTime?: string | null;
       }>(request);
@@ -257,6 +298,8 @@ export async function dispatch(request: NextRequest, segments: string[]): Promis
       }
       return json(await svc.restaurants.update(user!, {
         orderingPaused: body.orderingPaused,
+        pickupEnabled: body.pickupEnabled,
+        orderingSchedule: body.orderingSchedule,
         openingTime: body.openingTime,
         closingTime: body.closingTime,
       }));
@@ -361,6 +404,29 @@ export async function dispatch(request: NextRequest, segments: string[]): Promis
       return sse(user!, svc.orders, async () => { await requireUser(request, svc.auth); });
     }
 
+    if (path === '/orders/kitchen-screens') {
+      if (method === 'GET') {
+        return json(await svc.db.one<{ online: number; recent: number }>(
+          `select count(*) filter (where last_seen_at >= now() - interval '45 seconds')::int as online,
+                  count(*)::int as recent from kitchen_screens
+           where restaurant_id = $1 and last_seen_at >= now() - interval '12 hours'`, [user!.restaurantId],
+        ));
+      }
+      if (method === 'POST') {
+        const body = await readJson<{ screenId?: unknown }>(request);
+        const screenId = body?.screenId;
+        if (typeof screenId !== 'string' || !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(screenId)) {
+          throw new BadRequestException('Invalid kitchen screen.');
+        }
+        await svc.db.transaction(async (tx) => {
+          await tx.query("delete from kitchen_screens where restaurant_id = $1 and last_seen_at < now() - interval '12 hours'", [user!.restaurantId]);
+          await tx.query(`insert into kitchen_screens (restaurant_id, id) values ($1, $2)
+            on conflict (restaurant_id, id) do update set last_seen_at = now()`, [user!.restaurantId, screenId]);
+        });
+        return json({ ok: true });
+      }
+    }
+
     if (method === 'GET' && path === '/orders/business-date') {
       const date = await svc.orders.currentBusinessDate(user!.restaurantId);
       return json({ businessDate: date });
@@ -405,7 +471,8 @@ export async function dispatch(request: NextRequest, segments: string[]): Promis
         note?: string;
         lines: { menuItemId: string; quantity: number; note?: string; modifierIds?: string[] }[];
       }>(request);
-      return json(await svc.orders.createStaffOrder(user!, { ...body, restaurantId: user!.restaurantId }));
+      return json(await svc.orders.createStaffOrder(user!, { ...body, restaurantId: user!.restaurantId },
+        () => assertWritableSubscription(svc.billing, user!.restaurantId)));
     }
 
     const itemStatus = match(path, '/orders/:id/items/:itemId/status');
@@ -465,14 +532,65 @@ export async function dispatch(request: NextRequest, segments: string[]): Promis
       return json(await svc.orders.findById(user!.restaurantId, orderGet.id));
     }
 
-    const guestMenu = match(path, '/public/venues/:slug/tables/:token');
-    if (method === 'GET' && guestMenu) {
-      const table = await svc.tables.findByToken(guestMenu.slug, guestMenu.token);
-      if (!table) throw new NotFoundException('This QR code is not active');
-      const [menu, restaurant, billing] = await Promise.all([
-        svc.menu.getPublicMenu(table.restaurantId),
-        svc.restaurants.findById(table.restaurantId),
-        svc.billing.status(table.restaurantId),
+    const suffix = method === 'POST' ? '/orders' : '';
+    const guestRoute = method === 'GET' || method === 'POST'
+      ? match(path, `/public/venues/:slug/tables/:token${suffix}`) ??
+        match(path, `/public/venues/:slug/pickup${suffix}`) ??
+        (method === 'GET' ? match(path, '/public/venues/:slug/tables/:token/orders/:orderId') ??
+          match(path, '/public/venues/:slug/pickup/orders/:orderId') : null)
+      : null;
+    if (guestRoute) {
+      const pickup = !guestRoute.token;
+      const table = pickup ? null : await svc.tables.findByToken(guestRoute.slug, guestRoute.token);
+      if (!pickup && !table) throw new NotFoundException('This QR code is not active');
+      if (!DEMO_ENABLED && guestRoute.slug === DEMO_SLUG) throw new NotFoundException('Restaurant not found');
+      const restaurant = table
+        ? await svc.restaurants.findById(table.restaurantId)
+        : await svc.restaurants.findBySlug(guestRoute.slug);
+
+      if (guestRoute.orderId) {
+        if (!/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(guestRoute.orderId)) throw new NotFoundException('Order not found');
+        const order = await svc.orders.findById(restaurant.id, guestRoute.orderId);
+        if (order.tableId !== (table?.tableId ?? null) || (pickup && (order.fulfillmentType !== 'takeaway' || order.channel !== 'qr'))) {
+          throw new NotFoundException('Order not found');
+        }
+        return json(guestTicket(order));
+      }
+
+      if (method === 'POST') {
+        if (pickup) throttle(clientKey(request, `pickup:${restaurant.id}`), 20, 60);
+        const body = await readJson<{
+          clientRef: string;
+          customerName?: string;
+          note?: string;
+          expectedTotalMinor?: number;
+          lines: { menuItemId: string; quantity: number; note?: string; modifierIds?: string[]; expectedUnitPriceMinor?: number }[];
+        }>(request);
+        if (!body || (body.customerName !== undefined && (typeof body.customerName !== 'string' || body.customerName.length > 80)) ||
+            (body.note !== undefined && (typeof body.note !== 'string' || body.note.length > 500))) {
+          throw new BadRequestException('Check the name and note on your order.');
+        }
+        return json(guestTicket(await svc.orders.createGuestOrder({
+          restaurantId: restaurant.id,
+          tableId: table?.tableId,
+          fulfillmentType: pickup ? 'takeaway' : 'dine_in',
+          clientRef: body.clientRef,
+          customerLabel: body.customerName,
+          note: body.note,
+          lines: body.lines,
+          expectedTotalMinor: body.expectedTotalMinor,
+        }, async () => {
+          if (pickup && !restaurant.pickupEnabled) throw new BadRequestException('This restaurant is not taking pickup orders right now.');
+          if ((await svc.billing.status(restaurant.id)).accessBlocked) {
+            throw new BadRequestException('This restaurant is not accepting digital orders right now.');
+          }
+        })));
+      }
+
+      const published = !pickup || restaurant.pickupEnabled;
+      const [menu, billing] = await Promise.all([
+        published ? svc.menu.getPublicMenu(restaurant.id) : Promise.resolve({ categories: [], items: [] }),
+        svc.billing.status(restaurant.id),
       ]);
       return json({
         restaurant: {
@@ -483,55 +601,18 @@ export async function dispatch(request: NextRequest, segments: string[]): Promis
           taxLabel: restaurant.taxLabel,
           taxInclusive: restaurant.taxInclusive,
           taxRateBp: restaurant.taxRateBp,
+          pickupEstimateMinutes: pickup ? restaurant.kitchenTargetMinutes : null,
         },
-        table: {
+        table: table ? {
           id: table.tableId,
           number: table.tableNumber,
           label: table.label,
-        },
-        orderingEnabled: !billing.accessBlocked && isOrderingOpen(restaurant),
-        orderingMessage: billing.accessBlocked
-          ? 'Digital ordering is unavailable right now.'
-          : restaurant.orderingPaused
-            ? 'The venue has paused QR ordering. Please order with a team member.'
-            : 'QR ordering is closed right now. Please order with a team member.',
+        } : null,
+        orderingEnabled: published && !billing.accessBlocked && isOrderingOpen(restaurant),
+        orderingMessage: pickup ? 'Online pickup is unavailable right now.' : billing.accessBlocked
+          ? 'Digital ordering is unavailable right now.' : 'QR ordering is closed right now. Please order with a team member.',
         menu,
       });
-    }
-
-    const guestPlace = match(path, '/public/venues/:slug/tables/:token/orders');
-    if (method === 'POST' && guestPlace) {
-      const table = await svc.tables.findByToken(guestPlace.slug, guestPlace.token);
-      if (!table) throw new NotFoundException('This QR code is not active');
-      const billing = await svc.billing.status(table.restaurantId);
-      if (billing.accessBlocked) {
-        throw new BadRequestException('This restaurant is not accepting digital orders right now');
-      }
-      const body = await readJson<{
-        clientRef: string;
-        customerName?: string;
-        note?: string;
-        lines: { menuItemId: string; quantity: number; note?: string; modifierIds?: string[] }[];
-      }>(request);
-      return json(
-        guestTicket(await svc.orders.createGuestOrder({
-          restaurantId: table.restaurantId,
-          tableId: table.tableId,
-          clientRef: body.clientRef,
-          customerLabel: body.customerName,
-          note: body.note,
-          lines: body.lines,
-        })),
-      );
-    }
-
-    const guestOrder = match(path, '/public/venues/:slug/tables/:token/orders/:orderId');
-    if (method === 'GET' && guestOrder) {
-      const table = await svc.tables.findByToken(guestOrder.slug, guestOrder.token);
-      if (!table) throw new NotFoundException('This QR code is not active');
-      const order = await svc.orders.findById(table.restaurantId, guestOrder.orderId);
-      if (order.tableId !== table.tableId) throw new NotFoundException('Order not found');
-      return json(guestTicket(order));
     }
 
     if (method === 'GET' && path === '/reports/day') {
@@ -555,6 +636,12 @@ export async function dispatch(request: NextRequest, segments: string[]): Promis
 
     if (method === 'GET' && path === '/billing/status') {
       return json(await svc.billing.status(user!.restaurantId));
+    }
+
+    if (PAYMENTS_ENABLED && method === 'POST' && path === '/billing/portal') {
+      assertRole(user!, 'owner');
+      throttle(`billing-portal:${user!.id}`, 5, 60);
+      return json(await svc.billing.createPortal(user!.restaurantId));
     }
 
     if (PAYMENTS_ENABLED && method === 'POST' && path === '/billing/checkout') {

@@ -1,7 +1,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { SignJWT, jwtVerify } from 'jose';
 import { NextRequest, NextResponse } from 'next/server';
-import { ForbiddenException, NotFoundException, UnauthorizedException, HttpError } from './errors';
+import { BadRequestException, ForbiddenException, NotFoundException, UnauthorizedException, HttpError } from './errors';
 import { getServices } from './services';
 import { clientKey, throttle } from './throttle';
 
@@ -89,6 +89,34 @@ export async function dispatchAdmin(request: NextRequest, path: string) {
     await requireAdmin(request);
     return response(await dashboard(request.nextUrl.searchParams));
   }
+
+  const userStatusMatch = path.match(/^\/admin\/users\/([\da-f-]{36})\/status$/i);
+  if (request.method === 'PATCH' && userStatusMatch) {
+    await requireAdmin(request);
+    const body = await request.json().catch(() => null) as { enabled?: unknown } | null;
+    if (typeof body?.enabled !== 'boolean') throw new BadRequestException('enabled boolean is required.');
+    return response(await setUserEnabled(userStatusMatch[1], body.enabled));
+  }
+
+  const userMatch = path.match(/^\/admin\/users\/([\da-f-]{36})$/i);
+  if (request.method === 'DELETE' && userMatch) {
+    await requireAdmin(request);
+    return response(await deleteUser(userMatch[1]));
+  }
+
+  const venueSubMatch = path.match(/^\/admin\/venues\/([\da-f-]{36})\/subscription$/i);
+  if (request.method === 'PATCH' && venueSubMatch) {
+    await requireAdmin(request);
+    const body = await request.json().catch(() => null) as { status?: unknown; extendDays?: unknown } | null;
+    return response(await updateVenueSubscription(venueSubMatch[1], body));
+  }
+
+  const venueMatch = path.match(/^\/admin\/venues\/([\da-f-]{36})$/i);
+  if (request.method === 'DELETE' && venueMatch) {
+    await requireAdmin(request);
+    return response(await deleteVenue(venueMatch[1]));
+  }
+
   throw new NotFoundException('Not found');
 }
 
@@ -139,6 +167,7 @@ async function dashboard(params: URLSearchParams) {
                  case when s.status = 'trialing' and s.trial_ends_at <= now() then 'expired' else s.status end,
                  'unavailable'
                ) as "subscription",
+               s.trial_ends_at as "trialEndsAt",
                staff.total as "users", activity.recent as "recentOrders", activity.latest as "lastOrderAt"
         from restaurants r
         left join subscriptions s on s.restaurant_id = r.id
@@ -158,4 +187,94 @@ async function dashboard(params: URLSearchParams) {
 
   const [totals, rows] = await Promise.all([summary, directory]);
   return { totals, rows: rows.slice(0, PAGE_SIZE), page, hasNext: rows.length > PAGE_SIZE };
+}
+
+async function setUserEnabled(userId: string, enabled: boolean) {
+  const { db } = await getServices();
+  const target = await db.one<{ id: string; demo: boolean }>(
+    `select u.id, coalesce(r.slug = 'harbour-and-rye', false) as demo
+     from users u join restaurants r on r.id = u.restaurant_id
+     where u.id = $1`,
+    [userId],
+  );
+  if (!target) throw new NotFoundException('User not found.');
+  if (target.demo && !enabled) throw new BadRequestException('Cannot disable the demo venue account.');
+
+  await db.query(
+    'update users set is_active = $2, session_version = session_version + 1 where id = $1',
+    [userId, enabled],
+  );
+  return { ok: true, id: userId, enabled };
+}
+
+async function deleteUser(userId: string) {
+  const { db } = await getServices();
+  const target = await db.one<{ id: string; demo: boolean }>(
+    `select u.id, coalesce(r.slug = 'harbour-and-rye', false) as demo
+     from users u join restaurants r on r.id = u.restaurant_id
+     where u.id = $1`,
+    [userId],
+  );
+  if (!target) throw new NotFoundException('User not found.');
+  if (target.demo) throw new BadRequestException('Cannot delete demo venue accounts.');
+
+  await db.transaction(async (tx) => {
+    await tx.query('update orders set created_by = null where created_by = $1', [userId]);
+    await tx.query('update payments set received_by = null where received_by = $1', [userId]);
+    await tx.query('update audit_logs set user_id = null where user_id = $1', [userId]);
+    await tx.query('update table_sessions set closed_by = null where closed_by = $1', [userId]);
+    await tx.query('delete from users where id = $1', [userId]);
+  });
+  return { ok: true, id: userId };
+}
+
+async function updateVenueSubscription(
+  venueId: string,
+  body: { status?: unknown; extendDays?: unknown } | null,
+) {
+  const { db } = await getServices();
+  const venue = await db.one<{ id: string }>('select id from restaurants where id = $1', [venueId]);
+  if (!venue) throw new NotFoundException('Venue not found.');
+
+  if (typeof body?.extendDays === 'number') {
+    const days = Math.trunc(body.extendDays);
+    if (days < 1 || days > 365) throw new BadRequestException('Extension days must be between 1 and 365.');
+    await db.query(
+      `insert into subscriptions (restaurant_id, status, trial_ends_at)
+       values ($1, 'trialing', now() + ($2 || ' days')::interval)
+       on conflict (restaurant_id) do update
+       set status = 'trialing',
+           trial_ends_at = greatest(subscriptions.trial_ends_at, now()) + ($2 || ' days')::interval`,
+      [venueId, days],
+    );
+    return { ok: true, id: venueId };
+  }
+
+  const nextStatus = body?.status;
+  if (nextStatus !== 'active' && nextStatus !== 'suspended' && nextStatus !== 'trialing') {
+    throw new BadRequestException('Choose active, suspended, or trialing.');
+  }
+  await db.query(
+    `insert into subscriptions (restaurant_id, status, trial_ends_at)
+     values ($1, $2, now() + interval '45 days')
+     on conflict (restaurant_id) do update set status = $2`,
+    [venueId, nextStatus],
+  );
+  return { ok: true, id: venueId, status: nextStatus };
+}
+
+async function deleteVenue(venueId: string) {
+  const { db } = await getServices();
+  const venue = await db.one<{ id: string; slug: string }>(
+    'select id, slug from restaurants where id = $1',
+    [venueId],
+  );
+  if (!venue) throw new NotFoundException('Venue not found.');
+  if (venue.slug === 'harbour-and-rye') throw new BadRequestException('Cannot delete the demo venue.');
+
+  await db.transaction(async (tx) => {
+    await tx.query('update restaurants set business_root_id = null where business_root_id = $1', [venueId]);
+    await tx.query('delete from restaurants where id = $1', [venueId]);
+  });
+  return { ok: true, id: venueId };
 }

@@ -21,6 +21,7 @@ export interface SubscriptionView {
   accessBlocked: boolean;
   priceLabel: string;
   checkoutIntervals: BillingInterval[];
+  portalAvailable: boolean;
   mockMode: boolean;
 }
 
@@ -88,8 +89,48 @@ export class BillingService {
         (status === 'expired' || status === 'suspended' || status === 'canceled'),
       priceLabel: billingPriceLabel(row?.billing_interval ?? 'monthly'),
       checkoutIntervals: BILLING_INTERVALS.filter((interval) => this.mockMode || Boolean(this.checkoutProduct(interval))),
+      portalAvailable: Boolean(row?.provider_customer_id && this.portalProviderEnabled(row.provider)),
       mockMode: this.mockMode,
     };
+  }
+
+  private portalProviderEnabled(provider: string | null) {
+    return (provider === 'dodo' && Boolean(process.env.DODO_PAYMENTS_API_KEY)) ||
+      (provider === 'stripe' && Boolean(process.env.STRIPE_SECRET_KEY));
+  }
+
+  async createPortal(restaurantId: string) {
+    const row = await this.db.one<SubscriptionRow>('select * from subscriptions where restaurant_id = $1', [restaurantId]);
+    const customerId = row?.provider_customer_id;
+    if (!customerId || !this.portalProviderEnabled(row.provider)) {
+      throw new BadRequestException('Billing management will be available after your first subscription is confirmed.');
+    }
+
+    try {
+      if (row.provider === 'stripe') {
+        const { default: Stripe } = await import('stripe');
+        const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!, { timeout: 10_000, maxNetworkRetries: 0 });
+        const portal = await stripe.billingPortal.sessions.create({
+          customer: customerId,
+          return_url: this.safeCallbackUrl('/app/settings#billing', ''),
+        });
+        return { url: portal.url };
+      }
+
+      const baseUrl = process.env.DODO_PAYMENTS_ENV === 'live_mode' ? DODO_LIVE_API : DODO_TEST_API;
+      const response = await fetch(`${baseUrl}/customers/${encodeURIComponent(customerId)}/customer-portal/session`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${process.env.DODO_PAYMENTS_API_KEY}` },
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (response.ok) {
+        const result = await response.json() as { link?: string };
+        if (result.link && new URL(result.link).protocol === 'https:') return { url: result.link };
+      }
+    } catch {
+      // Keep provider responses and customer details out of the API error.
+    }
+    throw new HttpError(502, 'The billing portal is temporarily unavailable. Please try again.');
   }
 
   /**

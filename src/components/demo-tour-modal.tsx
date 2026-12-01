@@ -43,7 +43,7 @@ const STEPS = [
     badge: "Step 4 of 4 · Close & Reports",
     title: "Reports, Staff & Local Tax",
     description:
-      "Review daily covers, top-selling dishes, and VAT/GST summaries in Reports, or add dedicated logins for your kitchen and floor team in Staff.",
+      "Review ticket counts, top-selling dishes, and tax summaries in Reports, or add dedicated logins for your kitchen and floor team in Staff.",
     tip: "Ready to launch your own venue? Sign out anytime and click Start for free.",
     href: "/app/reports",
     actionLabel: "View Reports",

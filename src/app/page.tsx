@@ -5,7 +5,6 @@ import { SiteFooter } from "@/components/legal";
 import { MarketingShowcase } from "@/components/marketing-showcase";
 import { ServicePreview } from "@/components/service-preview";
 import { BILLING_INTERVALS, BILLING_PRICES, YEARLY_SAVINGS } from "@/lib/billing-prices";
-import { DEMO_ENABLED } from "@/lib/demo";
 import { PAYMENTS_ENABLED } from "@/lib/payments";
 import { MAIL, SITE_URL } from "@/lib/site";
 
@@ -24,7 +23,6 @@ const heroMetrics = [
   ["45 days", "Free trial, no card"],
   ["$0", "Proprietary hardware"],
   ["0%", "Per-order commission"],
-  ["< 5 min", "Menu to live QR"],
 ] as const;
 
 const venueTypes = [
@@ -41,8 +39,8 @@ const venueTypes = [
 const setupSteps = [
   {
     step: "01",
-    title: "Paste your menu in seconds",
-    copy: "Drop in your dishes and prices — OrderNFlow builds categories, modifiers, and local tax rules automatically.",
+    title: "Paste your menu",
+    copy: "Paste categories, dish names, and prices. Add any choices or extras before sharing your menu.",
   },
   {
     step: "02",
@@ -73,16 +71,16 @@ const visibilityCards = [
     tone: "bg-[#f3d0c8]/55 border-[#e4b3a8]",
     eyebrow: "Live Analytics",
     title: "Know your rush hours",
-    copy: "Track covers, average ticket times, top dishes, and local VAT/GST reports in one place.",
+    copy: "See ticket counts, average order value, top dishes, and recorded payments. Export sales and tax summaries to CSV.",
   },
 ];
 
 const speedFeatures = [
   ["Table QR Ordering", "Print a unique code per table. Guests browse, customize modifiers, and send directly to the kitchen."],
-  ["Live Kitchen Board", "Every ticket lands in real time with a running clock so cooks never lose a paper slip."],
+  ["Live Kitchen Board", "See new tickets and running prep timers on the kitchen screen."],
   ["Waiter & Floor Mode", "Prefer table service? Staff can ring up orders from any phone into the exact same queue."],
-  ["Instant 86 & Menu Paste", "Paste your menu in seconds and mark dishes sold out instantly across every table."],
-  ["Global Tax Presets", "Built-in VAT, GST, and Sales Tax rules for US, UK, UAE, India, Europe, and Australia."],
+  ["Menu Import & Sold-Out Controls", "Paste your menu and mark sold-out dishes during service."],
+  ["Currency & Tax Settings", "Choose a locale and configure a venue-wide inclusive or exclusive tax rate."],
 ];
 
 const roleCards = [
@@ -110,40 +108,33 @@ const roleCards = [
 
 const comparisonRows = [
   {
-    label: "Monthly software price",
-    ordernflow: `US$${BILLING_PRICES.monthly.amount}/mo per location`,
-    legacy: "US$69–$165+/mo + paid KDS add-ons",
+    label: "OrderNFlow",
+    pricing: `US$${BILLING_PRICES.monthly.amount}/month per location`,
+    workflow: "Table QR, waiter orders, pickup and a kitchen screen in your browser. Keep your current payment setup.",
   },
   {
-    label: "Upfront hardware",
-    ordernflow: "$0 — use any phone, tablet, or laptop",
-    legacy: "$1,000+ proprietary POS & kitchen screens",
+    label: "Fresh KDS",
+    pricing: "Essentials from US$20/month per screen",
+    workflow: "Kitchen display app for iOS and Android that connects to supported ordering systems.",
+    source: "https://www.fresh.technology/",
   },
   {
-    label: "Per-order commission",
-    ordernflow: "0% — keep 100% of every ticket",
-    legacy: "Per-order fees or mandatory payment markup",
+    label: "GloriaFood",
+    pricing: "Free ordering plan, optional paid features",
+    workflow: "Dine-in QR, pickup and delivery ordering with a website widget.",
+    source: "https://www.gloriafood.com/pricing",
   },
   {
-    label: "Free trial",
-    ordernflow: "45 days full access, no card required",
-    legacy: "Sales call required or short 7–14 day trial",
-  },
-  {
-    label: "Setup time",
-    ordernflow: "Under 5 minutes with paste-import menu",
-    legacy: "Days of onboarding & hardware shipping",
-  },
-  {
-    label: "Contract lock-in",
-    ordernflow: "Cancel anytime, month-to-month",
-    legacy: "12–36 month hardware & processing contracts",
+    label: "Square for Restaurants",
+    pricing: "US Free plan available. Square KDS is priced separately on paid plans.",
+    workflow: "Restaurant POS and payment processing, with kitchen displays on supported plans and devices.",
+    source: "https://squareup.com/us/en/point-of-sale/restaurants/pricing",
   },
 ];
 
 const includedFeatures = [
   ["Table QR ordering", "Print a QR for each table. Guests order from their phone without downloading an app."],
-  ["Waiter orders and takeaway", "Staff can send dine-in and takeaway tickets to the same kitchen queue."],
+  ["Waiter orders and pickup", "Staff can enter orders, and guests can order pickup from a shareable menu link."],
   ["Live kitchen display", "See new tickets, track prep with timers, and spot orders that need attention."],
   ["Menu and sold-out controls", "Import your menu, add modifiers, and mark dishes sold out during service."],
   ["Branch-specific staff access", "Give managers, floor staff, and kitchen staff their own logins."],
@@ -173,7 +164,7 @@ const questions = [
   ],
   [
     "Can I use it outside the US?",
-    "Yes. Venue setup includes local currency, timezone, and VAT/GST presets for 20+ markets worldwide.",
+    "Yes. Venue setup includes currency, timezone, and venue-wide tax presets. Check the preset against the way you price and tax your own menu.",
   ],
   [
     "Can I manage more than one restaurant branch?",
@@ -181,7 +172,7 @@ const questions = [
   ],
   [
     "How fast can I go live?",
-    "Answer five quick questions, paste your menu, and print your table QRs in under five minutes.",
+    "Create a venue, paste your menu, and open a table QR to send a test ticket before service.",
   ],
 ];
 
@@ -237,7 +228,7 @@ export default function HomePage() {
           <div>
             <p className="inline-flex items-center gap-2 rounded-full border border-[var(--rule)] bg-[var(--ticket)] px-3 py-1 text-xs font-semibold text-[var(--chili-dark)]">
               <span className="h-2 w-2 rounded-full bg-[var(--sage)]" aria-hidden="true" />
-              Browser POS &amp; Kitchen Display · Worldwide
+              QR ordering &amp; kitchen display
             </p>
             <h1 className="display mt-5 max-w-xl text-5xl leading-[1.02] tracking-tight sm:text-6xl xl:text-[68px]">
               Serve every order <span className="text-[var(--chili)]">on time.</span>
@@ -249,8 +240,8 @@ export default function HomePage() {
               <Link href="/signup" className="btn btn-chili min-h-12 px-6 text-base">
                 Start 45-day free trial
               </Link>
-              <Link href="/login" className="btn btn-ghost min-h-12 px-5 text-base">
-                {DEMO_ENABLED ? "Try Harbour & Rye demo" : "Sign in"}
+              <Link href="/demo" className="btn btn-ghost min-h-12 px-5 text-base">
+                Try live demo
               </Link>
             </div>
             <div className="mt-8 grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -288,7 +279,7 @@ export default function HomePage() {
         <section id="workflow" className="mx-auto max-w-7xl scroll-mt-16 px-4 py-14 sm:px-6 sm:py-20 lg:px-8">
           <div className="mx-auto max-w-2xl text-center">
             <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[var(--chili-dark)]">
-              From signup to first ticket in 5 minutes
+              From signup to your first ticket
             </p>
             <h2 className="display mt-2 text-3xl tracking-tight sm:text-5xl">
               Clear visibility today. Smarter service tomorrow.
@@ -442,35 +433,33 @@ export default function HomePage() {
           <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
             <div className="mx-auto max-w-2xl text-center">
               <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[var(--chili-dark)]">
-                Why independent venues switch
+                Choose the right setup for your venue
               </p>
               <h2 className="display mt-2 text-3xl tracking-tight sm:text-4xl">
-                OrderNFlow vs. legacy restaurant POS
+                Compare restaurant ordering tools
               </h2>
               <p className="mt-3 text-base text-[var(--ink-soft)]">
-                Stop paying thousands upfront for locked iPads and per-order commissions just to send tickets to your kitchen.
+                See how a browser-based ordering and kitchen setup compares with a standalone kitchen display, online ordering, and a full POS.
               </p>
             </div>
 
             <div className="mt-10 overflow-hidden rounded-2xl border border-[var(--rule)] bg-[var(--ticket)] shadow-[var(--shadow-sm)]">
               <div className="grid grid-cols-1 border-b border-[var(--rule)] bg-[var(--paper)] px-5 py-3.5 text-xs font-bold uppercase tracking-wider sm:grid-cols-[0.9fr_1.05fr_1.05fr]">
-                <span className="text-[var(--ink-soft)]">What matters</span>
-                <span className="mt-1 text-[var(--chili-dark)] sm:mt-0">OrderNFlow</span>
-                <span className="mt-1 text-[var(--ink-soft)] sm:mt-0">Legacy POS &amp; QR Suites</span>
+                <span className="text-[var(--ink-soft)]">Product</span>
+                <span className="mt-1 text-[var(--ink-soft)] sm:mt-0">Listed pricing</span>
+                <span className="mt-1 text-[var(--ink-soft)] sm:mt-0">Main workflow</span>
               </div>
               <div className="divide-y divide-[var(--rule)]">
                 {comparisonRows.map((row) => (
                   <div key={row.label} className="grid grid-cols-1 gap-2 px-5 py-4 text-sm sm:grid-cols-[0.9fr_1.05fr_1.05fr] sm:items-center sm:gap-4">
-                    <p className="font-semibold text-[var(--ink)]">{row.label}</p>
-                    <p className="flex items-start gap-2 font-semibold text-[var(--sage)]">
-                      <span aria-hidden="true">✓</span>
-                      <span>{row.ordernflow}</span>
-                    </p>
-                    <p className="text-[var(--ink-soft)]">{row.legacy}</p>
+                    <p className="font-semibold text-[var(--ink)]">{row.source ? <a className="underline" href={row.source}>{row.label}</a> : row.label}</p>
+                    <p className="font-medium text-[var(--ink)]">{row.pricing}</p>
+                    <p className="text-[var(--ink-soft)]">{row.workflow}</p>
                   </div>
                 ))}
               </div>
             </div>
+            <p className="mt-3 text-sm text-[var(--ink-soft)]">US vendor listings checked December 1, 2026. Plans and fees may vary by country.</p>
           </div>
         </section>
 
@@ -531,7 +520,7 @@ export default function HomePage() {
               <Link href="/signup" className="btn btn-chili px-8 py-3 text-base">
                 Start 45-day free trial
               </Link>
-              <span className="text-xs text-[#c9b89a]">No setup fees · Cancel anytime</span>
+              <span className="text-xs text-[#c9b89a]">Monthly or yearly billing</span>
             </div>
             {!PAYMENTS_ENABLED && <p className="mt-3 text-sm text-[#c9b89a]">Paid subscriptions open after early access.</p>}
           </div>
@@ -565,7 +554,7 @@ export default function HomePage() {
         <section className="mx-auto max-w-7xl px-4 pb-16 sm:px-6 lg:px-8">
           <div className="flex flex-col items-start justify-between gap-6 rounded-2xl bg-[var(--chili)] p-7 text-[var(--ticket)] sm:flex-row sm:items-center sm:p-10">
             <div>
-              <h2 className="display text-3xl sm:text-4xl">Order up — launch in 5 minutes.</h2>
+              <h2 className="display text-3xl sm:text-4xl">Send your first kitchen ticket</h2>
               <p className="mt-2 max-w-xl text-sm text-[#f8dcd8]">
                 Start your 45-day free trial, print table QRs, and test a live ticket on your kitchen screen today.
               </p>

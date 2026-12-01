@@ -251,6 +251,8 @@ alter table restaurants add column if not exists tax_region text;
 alter table restaurants add column if not exists ordering_paused boolean not null default false;
 alter table restaurants add column if not exists opening_time text;
 alter table restaurants add column if not exists closing_time text;
+alter table restaurants add column if not exists pickup_enabled boolean not null default false;
+alter table restaurants add column if not exists ordering_schedule jsonb;
 alter table menu_items add column if not exists description text;
 alter table menu_items add column if not exists image_url text;
 alter table order_items add column if not exists status text;
@@ -273,3 +275,19 @@ alter table orders add column if not exists table_session_id uuid references tab
 create index if not exists orders_table_session_idx on orders (table_session_id) where table_session_id is not null;
 alter table menu_items add column if not exists prep_station text;
 alter table order_items add column if not exists prep_station text;
+
+create table if not exists product_demo_sessions (
+  id uuid primary key,
+  stage integer not null default 0 check (stage between 0 and 3),
+  expires_at timestamptz not null default now() + interval '30 minutes'
+);
+create index if not exists product_demo_sessions_expiry_idx on product_demo_sessions (expires_at);
+alter table product_demo_sessions enable row level security;
+
+create table if not exists kitchen_screens (
+  restaurant_id uuid not null references restaurants (id) on delete cascade,
+  id uuid not null,
+  last_seen_at timestamptz not null default now(),
+  primary key (restaurant_id, id)
+);
+alter table kitchen_screens enable row level security;

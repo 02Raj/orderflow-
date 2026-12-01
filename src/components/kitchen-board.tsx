@@ -49,7 +49,7 @@ export function KitchenBoard() {
   const [station, setStation] = useState("");
   const [menuStations, setMenuStations] = useState<string[]>([]);
   const now = useNow();
-  const { orders, connected, ready, lastSyncAt, syncFailed, setOnCreated, setOnStatusChange } = useOrderStream(true);
+  const { orders, connected, ready, lastSyncAt, syncFailed, refresh, setOnCreated, setOnStatusChange } = useOrderStream(true);
   const queue = useMemo(() => orders.filter((order) => !station || order.items.some((item) => atStation(item, station)))
     .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt) || a.orderNumber - b.orderNumber), [orders, station]);
   const stations = new Map<string, string>();
@@ -65,6 +65,23 @@ export function KitchenBoard() {
     : legacyTargets;
 
   useEffect(() => { ordersRef.current = queue; }, [queue]);
+
+  useEffect(() => {
+    const token = getToken();
+    if (!token || !ready || stale) return;
+    const key = `orderflow:kitchen-screen:${getUser()?.restaurantId}`;
+    const screenId = sessionStorage.getItem(key) ?? crypto.randomUUID();
+    sessionStorage.setItem(key, screenId);
+    const controller = new AbortController();
+    function heartbeat() {
+      void api("/orders/kitchen-screens", {
+        method: "POST", token, json: { screenId }, signal: controller.signal,
+      }).catch(() => undefined);
+    }
+    heartbeat();
+    const interval = window.setInterval(heartbeat, 15_000);
+    return () => { controller.abort(); window.clearInterval(interval); };
+  }, [ready, stale]);
 
   useEffect(() => {
     // The station is selected per browser tab after hydration.
@@ -243,7 +260,8 @@ export function KitchenBoard() {
       {actionError ? <p role="alert" className="mb-5 rounded-xl bg-[#f3d0c8] p-4 text-[var(--ink)]">{actionError}</p> : null}
       {stale ? (
         <p role="alert" className="mb-5 rounded-xl bg-[#fff4d6] p-4 text-[var(--ink)]">
-          Ticket sync is delayed. Take new orders on paper until the board reconnects. Check pending digital tickets with the floor before preparing them again.
+          Ticket sync is delayed. Use paper for new orders and check pending tickets with the floor before preparing them again.
+          <button type="button" onClick={refresh} className="ml-2 font-semibold underline">Check connection</button>
         </p>
       ) : pending.length > 0 ? (
         <div role="alert" className="mb-5 rounded-xl bg-[#f3d0c8] p-4 font-semibold text-[var(--ink)]">

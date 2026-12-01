@@ -208,8 +208,8 @@ export function AppShell({ children }: { children: ReactNode }) {
         ) : null}
         {PAYMENTS_ENABLED && billing?.accessBlocked ? (
           <p className="mx-4 mb-3 rounded-[12px] bg-[#f3d0c8] px-3 py-2 text-xs">
-            Trial ended. Ordering is paused.{" "}
-            <Link href="/app/settings" className="font-semibold underline">
+            New orders are paused. You can finish open tickets and settle bills.{" "}
+            <Link href="/app/settings#billing" className="font-semibold underline">
               Subscribe
             </Link>
           </p>

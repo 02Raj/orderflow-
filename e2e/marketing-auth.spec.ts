@@ -26,7 +26,8 @@ test.describe('Marketing & Signup Flows', () => {
     await expect(page.getByRole('heading', { name: /Local tax math and daily sales/i })).toBeVisible();
 
     // Comparison section
-    await expect(page.getByRole('heading', { name: /OrderNFlow vs\. legacy restaurant POS/i })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Compare restaurant ordering tools/i })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Try live demo' })).toHaveAttribute('href', '/demo');
 
     expect(errors).toEqual([]);
   });
@@ -54,5 +55,23 @@ test.describe('Marketing & Signup Flows', () => {
     await expect(page.getByText(`Test Cafe ${unique}`).first()).toBeVisible();
     const health = await page.request.get('/api/health');
     expect((await health.json()).trialDays).toBe(45);
+  });
+
+  test('a guest can send a sample order to the demo kitchen in another browser session', async ({ page, browser }) => {
+    await page.goto('/demo');
+    await page.getByRole('button', { name: 'Open demo kitchen' }).click();
+    await expect(page.getByRole('status')).toHaveText('Waiting for a sample order');
+    const guestLink = await page.getByRole('link', { name: 'Open guest menu in a new tab' }).getAttribute('href');
+    const guest = await browser.newPage();
+    try {
+      await guest.goto(new URL(guestLink!, page.url()).href);
+      await guest.getByRole('button', { name: 'Send sample order' }).click();
+      await expect(page.getByRole('status')).toHaveText('New order · Table 4');
+      await page.getByRole('button', { name: 'Accept ticket' }).click();
+      await page.getByRole('button', { name: 'Mark ready' }).click();
+      await expect(guest.getByRole('status')).toHaveText('Ready');
+    } finally {
+      await guest.close();
+    }
   });
 });

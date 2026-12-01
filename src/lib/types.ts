@@ -24,6 +24,8 @@ export interface Restaurant {
   phone: string | null;
   address: string | null;
   orderingPaused: boolean;
+  pickupEnabled: boolean;
+  orderingSchedule: import('./ordering-hours').OrderingSchedule | null;
   openingTime: string | null;
   closingTime: string | null;
   kitchenTargetMinutes?: number | null;
@@ -118,5 +120,6 @@ export interface BillingStatus {
   accessBlocked: boolean;
   priceLabel: string;
   checkoutIntervals: import('./billing-prices').BillingInterval[];
+  portalAvailable: boolean;
   mockMode: boolean;
 }

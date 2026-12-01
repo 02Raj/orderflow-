@@ -652,6 +652,58 @@ test('a table bill groups QR and staff tickets and settles only the reviewed bal
   assert.equal(next.items[0].prepStation, 'Kitchen');
 });
 
+test('weekly guest hours persist and handle split shifts, overnight service, and closures', async () => {
+  const venue = await auth.signup({
+    email: 'schedule-owner@example.test', password: 'hours-test-password', fullName: 'Schedule Owner',
+    restaurantName: 'Schedule Cafe', countryCode: 'GB',
+  });
+  const weekly = [[], [{ opens: '09:00', closes: '13:00' }, { opens: '18:00', closes: '02:00' }], [], [], [], [], []];
+  const orderingSchedule = { weekly, closedDates: ['2026-12-14'] };
+  const saved = await restaurants.update(venue.user, { orderingSchedule });
+  assert.deepEqual(saved.orderingSchedule, orderingSchedule);
+  for (const [time, open] of [
+    ['2026-12-07T10:00:00Z', true], ['2026-12-07T15:00:00Z', false], ['2026-12-08T01:00:00Z', true],
+    ['2026-12-08T02:00:00Z', false], ['2026-12-14T10:00:00Z', false], ['2026-12-15T01:00:00Z', false],
+  ] as const) assert.equal(isOrderingOpen(saved, new Date(time)), open, time);
+  const fixedHours = { ...saved, openingTime: '18:00', closingTime: '02:00', orderingSchedule: { ...orderingSchedule, weekly: null } };
+  assert.equal(isOrderingOpen(fixedHours, new Date('2026-12-15T01:00:00Z')), false);
+});
+
+test('expired paid access blocks new tickets and still lets staff settle existing orders', { skip: !PAYMENTS_ENABLED }, async (t) => {
+  const processState = globalThis as typeof globalThis & { orderflowDb?: DatabaseService };
+  const previousDb = processState.orderflowDb;
+  processState.orderflowDb = db;
+  t.after(() => { processState.orderflowDb = previousDb; });
+  const venue = await auth.signup({
+    email: 'expired-owner@example.test', password: 'expired-test-password', fullName: 'Service Owner',
+    restaurantName: 'Service Cafe', countryCode: 'GB',
+  });
+  const category = await menu.createCategory(venue.user, 'Food');
+  const item = await menu.createItem(venue.user, { name: 'Toast', priceMinor: 500, categoryId: category.id });
+  const send = (path: string, method: string, body: unknown) => dispatch(new NextRequest(`http://localhost/api${path}`, {
+    method, headers: { authorization: `Bearer ${venue.token}`, 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  }), path.slice(1).split('/'));
+  const input = { clientRef: randomUUID(), fulfillmentType: 'takeaway', customerLabel: 'Sam', lines: [{ menuItemId: item.id, quantity: 1 }] };
+  const original = await send('/orders', 'POST', input);
+  assert.equal(original.status, 200);
+  const order = await original.json();
+  await db.query("update subscriptions set trial_ends_at = now() - interval '1 day' where restaurant_id = $1", [venue.user.restaurantId]);
+
+  assert.equal((await send('/orders', 'POST', { ...input, clientRef: randomUUID() })).status, 402);
+  assert.equal((await (await send('/orders', 'POST', input)).json()).id, order.id);
+  let updatedAt = order.updatedAt;
+  for (const status of ['accepted', 'preparing', 'ready', 'served']) {
+    const response = await send(`/orders/${order.id}/status`, 'PATCH', { status, completeItems: status === 'ready', expectedUpdatedAt: updatedAt });
+    const result = await response.json();
+    assert.equal(response.status, 200, result.message);
+    updatedAt = result.updatedAt;
+  }
+  const settled = await send(`/orders/${order.id}/payment`, 'POST', { method: 'cash', expectedTotal: 500 });
+  assert.equal(settled.status, 200);
+  assert.equal((await settled.json()).paidMinor, 500);
+});
+
 test('rush through the API delivers unique tickets live to the correct branch', async (t) => {
   // Use the same isolated database for separately dispatched HTTP requests.
   const processState = globalThis as typeof globalThis & { orderflowDb?: DatabaseService };
@@ -752,6 +804,33 @@ test('rush through the API delivers unique tickets live to the correct branch', 
 });
 
 describe('dodo payments webhook', () => {
+  test('opens a hosted billing portal for the stored branch customer', async (t) => {
+    const venue = await auth.signup({
+      email: 'portal-owner@example.test', password: 'portal-test-password', fullName: 'Billing Owner',
+      restaurantName: 'Portal Cafe', countryCode: 'GB',
+    });
+    const previousKey = process.env.DODO_PAYMENTS_API_KEY;
+    const previousMode = process.env.DODO_PAYMENTS_ENV;
+    process.env.DODO_PAYMENTS_API_KEY = 'dodo-portal-test-key';
+    process.env.DODO_PAYMENTS_ENV = 'test_mode';
+    t.after(() => {
+      if (previousKey === undefined) delete process.env.DODO_PAYMENTS_API_KEY;
+      else process.env.DODO_PAYMENTS_API_KEY = previousKey;
+      if (previousMode === undefined) delete process.env.DODO_PAYMENTS_ENV;
+      else process.env.DODO_PAYMENTS_ENV = previousMode;
+    });
+    assert.equal((await billing.status(venue.user.restaurantId)).portalAvailable, false);
+    await billing.markActive(venue.user.restaurantId, { provider: 'dodo', provider_customer_id: 'cus_portal_test' });
+    const fetchPortal = t.mock.method(globalThis, 'fetch', async (input: string | URL | Request) => {
+      assert.equal(input, 'https://test.dodopayments.com/customers/cus_portal_test/customer-portal/session');
+      return Response.json({ link: 'https://customer.example.test/session' });
+    });
+
+    assert.equal((await billing.status(venue.user.restaurantId)).portalAvailable, true);
+    assert.deepEqual(await billing.createPortal(venue.user.restaurantId), { url: 'https://customer.example.test/session' });
+    assert.equal(fetchPortal.mock.calls.length, 1);
+  });
+
   test('verifies Standard Webhooks signature and activates / cancels subscription', async () => {
     const secretRaw = Buffer.from('test-dodo-webhook-secret-32-bytes!!').toString('base64');
     process.env.DODO_PAYMENTS_WEBHOOK_KEY = `whsec_${secretRaw}`;

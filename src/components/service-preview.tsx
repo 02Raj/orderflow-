@@ -16,7 +16,7 @@ export function ServicePreview() {
   const { status, badge, timer, action, tone } = stages[stage];
 
   useEffect(() => {
-    const demoUrl = typeof window !== "undefined" ? `${window.location.origin}/login` : "https://ordernflow.com/login";
+    const demoUrl = new URL("/demo", window.location.origin).href;
     QRCode.toDataURL(demoUrl, {
       margin: 1,
       width: 140,
