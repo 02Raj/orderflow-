@@ -274,6 +274,8 @@ create unique index if not exists table_sessions_open_idx on table_sessions (tab
 create index if not exists table_sessions_venue_idx on table_sessions (restaurant_id, opened_at desc) where closed_at is null;
 alter table orders add column if not exists table_session_id uuid references table_sessions (id) on delete set null;
 create index if not exists orders_table_session_idx on orders (table_session_id) where table_session_id is not null;
+alter table orders add column if not exists guest_bill_key_hash text;
+create index if not exists orders_guest_bill_idx on orders (restaurant_id, table_id, guest_bill_key_hash) where guest_bill_key_hash is not null;
 alter table menu_items add column if not exists prep_station text;
 alter table order_items add column if not exists prep_station text;
 

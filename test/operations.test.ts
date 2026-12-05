@@ -652,6 +652,72 @@ test('a table bill groups QR and staff tickets and settles only the reviewed bal
   assert.equal(next.items[0].prepStation, 'Kitchen');
 });
 
+test('guest bill access follows each browser and closes with its table session', async (t) => {
+  const processState = globalThis as typeof globalThis & { orderflowDb?: DatabaseService };
+  const previousDb = processState.orderflowDb;
+  processState.orderflowDb = db;
+  t.after(() => { processState.orderflowDb = previousDb; });
+
+  const { user } = await auth.signup({
+    email: 'private-bill@example.test', password: 'private-bill-password', fullName: 'Private Bill Owner',
+    restaurantName: 'Private Bill Venue', countryCode: 'GB',
+  });
+  const venue = await restaurants.findById(user.restaurantId);
+  const [table, otherTable] = await tables.list(venue.id);
+  const category = await menu.createCategory(user, 'Coffee');
+  const item = await menu.createItem(user, { categoryId: category.id, name: 'Flat white', priceMinor: 400 });
+  const path = `/public/venues/${venue.slug}/tables/${table.qrToken}`;
+  const lines = [{ menuItemId: item.id, quantity: 1 }];
+  const guestKey = randomUUID();
+  const otherKey = randomUUID();
+
+  const request = (route: string, key?: string, data?: unknown, address = '192.0.2.1') => {
+    const req = new NextRequest(`http://localhost/api${route}`, {
+      method: data === undefined ? 'GET' : 'POST',
+      headers: { 'content-type': 'application/json', 'x-forwarded-for': address, ...(key ? { 'x-guest-bill-key': key } : {}) },
+      body: data === undefined ? undefined : JSON.stringify(data),
+    });
+    return dispatch(req, req.nextUrl.pathname.slice(5).split('/'));
+  };
+  const order = (key: string, clientRef: string, address?: string, expectedTotalMinor = 400) =>
+    request(`${path}/orders`, key, { clientRef, lines, expectedTotalMinor }, address);
+  const readBill = (key?: string) => request(`${path}/bill`, key);
+
+  assert.equal((await readBill()).status, 401);
+  assert.equal((await readBill('malformed')).status, 400);
+  const first = await order(guestKey, 'private-first');
+  const second = await order(guestKey, 'private-second');
+  const other = await order(otherKey, 'private-other');
+  for (const response of [first, second, other]) assert.equal(response.status, 200);
+  const [firstTicket, secondTicket, otherTicket] = await Promise.all([first.json(), second.json(), other.json()]);
+  const staffTicket = await orders.createStaffOrder(user, { restaurantId: venue.id, tableId: table.id, clientRef: 'private-staff', lines });
+  const billResponse = await readBill(guestKey);
+  assert.equal(billResponse.headers.get('cache-control'), 'private, no-store');
+  const bill = await billResponse.json();
+  assert.equal(bill.balanceDueMinor, 800);
+  assert.deepEqual(new Set(bill.tickets.map((ticket: { id: string }) => ticket.id)), new Set([firstTicket.id, secondTicket.id]));
+  assert.deepEqual((await (await readBill(otherKey)).json()).tickets.map((ticket: { id: string }) => ticket.id), [otherTicket.id]);
+  assert.equal(await (await readBill(randomUUID())).json(), null);
+  assert.equal(await (await request(`/public/venues/${venue.slug}/tables/${otherTable.qrToken}/bill`, guestKey)).json(), null);
+
+  const limitedAddress = '192.0.2.2';
+  for (let i = 0; i < 24; i++) {
+    assert.equal((await order(guestKey, `wrong-price-${i}`, limitedAddress, 999)).status, 409);
+  }
+  assert.equal((await order(guestKey, 'limited-new', limitedAddress)).status, 429);
+  assert.equal((await (await order(guestKey, 'private-first', limitedAddress)).json()).id, firstTicket.id);
+
+  const sessionId = staffTicket.tableSessionId!;
+  const tickets = await orders.list(venue.id, { tableSessionId: sessionId });
+  assert.equal(tickets.length, 4);
+  for (const ticket of tickets) await orders.setStatus(user, ticket.id, 'cancelled', 'End practice order');
+  const cancelled = await orders.list(venue.id, { tableSessionId: sessionId });
+  await orders.closeTableBill(user, sessionId, tableBillVersion(cancelled), null);
+  assert.equal((await order(randomUUID(), 'new-party')).status, 200);
+  assert.equal(await (await readBill(guestKey)).json(), null);
+  assert.equal(await (await readBill(otherKey)).json(), null);
+});
+
 test('weekly guest hours persist and handle split shifts, overnight service, and closures', async () => {
   const venue = await auth.signup({
     email: 'schedule-owner@example.test', password: 'hours-test-password', fullName: 'Schedule Owner',

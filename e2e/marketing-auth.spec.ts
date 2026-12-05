@@ -53,6 +53,14 @@ test.describe('Marketing & Signup Flows', () => {
 
     await expect(page).toHaveURL(/\/app/);
     await expect(page.getByText(`Test Cafe ${unique}`).first()).toBeVisible();
+    const setup = page.getByRole('region', { name: 'Set up your first guest order' });
+    await expect(setup.getByRole('link', { name: 'Import your menu' })).toHaveAttribute('href', '/app/menu?setup=1');
+    await expect(setup.getByRole('link', { name: 'Download a table QR' })).toBeVisible();
+    await expect(setup.getByRole('link', { name: 'Check the kitchen board' })).toBeVisible();
+    await setup.getByRole('link', { name: 'Import your menu' }).click();
+    await page.locator('textarea').first().fill('Mains:\nTest soup 7.50');
+    await page.getByRole('button', { name: 'Import menu', exact: true }).click();
+    await expect(page.getByRole('link', { name: 'Continue to table QR codes' })).toBeVisible();
     const health = await page.request.get('/api/health');
     expect((await health.json()).trialDays).toBe(45);
   });

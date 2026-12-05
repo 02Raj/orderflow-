@@ -9,6 +9,9 @@ import { PAYMENTS_ENABLED } from "@/lib/payments";
 import { MAIL, SITE_URL } from "@/lib/site";
 
 const title = "OrderNFlow | Serve every order on time — QR Ordering & Browser KDS";
+const APP_ORIGIN = (process.env.NEXT_PUBLIC_APP_URL ?? "").replace(/\/$/, "");
+const loginHref = `${APP_ORIGIN}/login`;
+const signupHref = `${APP_ORIGIN}/signup`;
 const description =
   "Browser POS and live kitchen display for independent cafés and restaurants worldwide. Guests scan a table QR, kitchen sees the ticket immediately. No hardware contracts.";
 
@@ -182,7 +185,7 @@ export default function HomePage() {
       {/* Announcement bar */}
       <div className="bg-[var(--chili-dark)] px-4 py-2 text-center text-xs font-medium text-[var(--ticket)]">
         45-day free trial · No hardware lock-in · 0% per-order commission{" "}
-        <Link href="/signup" className="ml-1.5 font-semibold underline">
+        <Link href={signupHref} className="ml-1.5 font-semibold underline">
           Start free →
         </Link>
       </div>
@@ -212,10 +215,10 @@ export default function HomePage() {
             </a>
           </nav>
           <div className="flex shrink-0 items-center gap-3 sm:gap-4">
-            <Link href="/login" className="py-2 text-sm font-semibold hover:underline">
+            <Link href={loginHref} className="py-2 text-sm font-semibold hover:underline">
               Sign in
             </Link>
-            <Link href="/signup" className="btn btn-chili min-h-10 px-4">
+            <Link href={signupHref} className="btn btn-chili min-h-10 px-4">
               Start 45-day trial
             </Link>
           </div>
@@ -517,7 +520,7 @@ export default function HomePage() {
               </p>
             </div>
             <div className="mt-7 flex flex-wrap items-center gap-4">
-              <Link href="/signup" className="btn btn-chili px-8 py-3 text-base">
+              <Link href={signupHref} className="btn btn-chili px-8 py-3 text-base">
                 Start 45-day free trial
               </Link>
               <span className="text-xs text-[#c9b89a]">Monthly or yearly billing</span>
@@ -559,7 +562,7 @@ export default function HomePage() {
                 Start your 45-day free trial, print table QRs, and test a live ticket on your kitchen screen today.
               </p>
             </div>
-            <Link href="/signup" className="btn shrink-0 bg-[var(--ticket)] px-6 py-3 text-[var(--ink)]">
+            <Link href={signupHref} className="btn shrink-0 bg-[var(--ticket)] px-6 py-3 text-[var(--ink)]">
               Start 45-day free trial
             </Link>
           </div>

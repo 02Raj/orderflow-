@@ -84,7 +84,7 @@ Copy `.env.example` to `.env.local` and configure as needed:
 | `DODO_PAYMENTS_API_KEY` | With Dodo | Server-side Dodo test/live API key. |
 | `DODO_PRODUCT_ID` | With Dodo | Monthly recurring product ID (US$29/month). |
 | `DODO_YEARLY_PRODUCT_ID` | Optional | Yearly recurring product ID (US$290/year). Hidden in UI if unset. |
-| `DODO_PAYMENTS_WEBHOOK_KEY` | With Dodo | Standard Webhooks signing secret for `/api/billing/webhook`. |
+| `DODO_PAYMENTS_WEBHOOK_KEY` | With Dodo | Standard Webhooks signing secret for `/api/billing/webhook/dodo`. |
 | `STRIPE_SECRET_KEY` | Optional fallback | Used only if Dodo is not configured; unset providers use mock checkout in non-prod. |
 | `STRIPE_PRICE_ID` | With Stripe | Recurring monthly Stripe price ID. |
 | `STRIPE_YEARLY_PRICE_ID` | Optional | Recurring yearly Stripe price ID. |
@@ -109,9 +109,11 @@ Existing Postgres deployments should apply updated schema migrations before depl
 
 Run `node --env-file=.env.local setup-db.mjs` before deploying table bills and kitchen stations to an existing Postgres database. New dine-in tickets open or join a table bill automatically. Existing tickets can still be settled individually. In Menu, use **Assign station** on an item, then select that station on the Kitchen screen.
 
+Apply the schema before deploying guest bill access. Guests see orders placed from their browser tab while the table session is open. Staff can see and settle the combined bill, including orders placed before this migration.
+
 The same schema update adds online pickup, ordering schedules, kitchen screen check-ins, and the public product demo. Turn on pickup in **Settings → Online pickup** and copy the venue's link. Set split shifts and holidays in **Settings → Guest ordering → Weekly hours and closures**. The no-signup demo at `/demo` uses short-lived sample sessions with no venue data.
 
-The demo is enabled in development and off by default in production. Set `NEXT_PUBLIC_DEMO_DEPLOYMENT=true` at build and runtime only on a separate demo deployment with a dedicated database.
+Seeded demo staff sign-ins are enabled in development and off by default in production. Set `NEXT_PUBLIC_DEMO_DEPLOYMENT=true` at build and runtime only on a separate demo deployment with a dedicated database. The public sample workflow at `/demo` uses its own temporary sessions.
 
 ---
 
@@ -119,13 +121,13 @@ The demo is enabled in development and off by default in production. Set `NEXT_P
 
 - **App Hosting:** Deploy on **Vercel** or any Node.js host running `npm run start`.
   - API routes live at `/api/*` on the same origin.
-  - Note: Kitchen live updates use **Server-Sent Events (SSE)**. While Vercel works for pilots/low traffic, a persistent Node process (`npm run start` on Railway, Render, or a VPS) avoids serverless SSE timeouts during heavy service.
+  - Kitchen boards use **Server-Sent Events (SSE)** with a five-second polling fallback. Immediate events and app-level guest order limits are local to each Node process. For a multi-instance deployment, verify polling latency across instances and enforce shared order rate limits at the edge with a trusted forwarding proxy. Make sure the proxy passes SSE through without buffering.
 - **Production Checklist:**
-  1. Set `JWT_SECRET`, `DATABASE_URL`, `APP_PUBLIC_URL`, and `TRIAL_DAYS=45`.
-  2. Run `setup-db.mjs` against your production Supabase database.
-  3. Configure `RESEND_API_KEY` + `PASSWORD_RESET_FROM` for password reset delivery.
-  4. Validate Dodo Payments in `test_mode`, then switch `DODO_PAYMENTS_ENV=live_mode` with live keys and webhook secret.
-  5. Confirm subscription changes and invoice access in the provider portal. With Stripe, enable the relevant billing portal features in the Stripe dashboard.
+  1. Set `JWT_SECRET`, `DATABASE_URL`, and the canonical HTTPS `APP_PUBLIC_URL` for each environment. Decide the value of `NEXT_PUBLIC_PAYMENTS_ENABLED` before building.
+  2. Apply `setup-db.mjs` to staging Postgres and verify a backup restore to an isolated database. Apply the same schema to production before deploying the build. Check that `/api/health` returns `status: ok`, `database: postgres`, and the intended payment mode.
+  3. Configure `RESEND_API_KEY` and `PASSWORD_RESET_FROM`. Request a reset from a staging staff account, confirm receipt, and use the delivered HTTPS link.
+  4. If subscriptions are enabled, verify Dodo test checkout, signed webhook delivery to `/api/billing/webhook/dodo`, subscription state, cancellation, and invoice access. Switch to live keys, product IDs, and signing secret together. For Stripe, register `/api/billing/webhook/stripe` and check the billing portal.
+  5. Rehearse a shift on staging with printed QRs, an iPhone, an Android phone, a kitchen tablet and the venue's printer. Check chime, kitchen ticket and bill printing, concurrent dine-in and pickup orders, reconnect after Wi-Fi loss, and recovery after a server restart. Confirm each order reaches the kitchen once, then compare recorded payments with cash and terminal totals.
 
 ---
 

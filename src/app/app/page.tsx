@@ -2,7 +2,7 @@
 
 import { PageHeader, SkeletonGrid } from "@/components/ui";
 import { api, formatElapsed, formatMoney } from "@/lib/api";
-import { getToken } from "@/lib/session";
+import { getToken, getUser } from "@/lib/session";
 import { Restaurant } from "@/lib/types";
 import { elapsedFrom, isAwaitingKitchen, syncIsStale, ticketStatusLabel, useNow, useOrderStream } from "@/lib/use-order-stream";
 import Link from "next/link";
@@ -47,6 +47,8 @@ export default function FloorPage() {
   const pickups = live.filter((order) => order.fulfillmentType === "takeaway" && order.status === "ready")
     .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
   const otherTickets = live.filter((order) => !pickups.some((pickup) => pickup.id === order.id));
+  const role = getUser()?.role;
+  const canSetUp = role === "owner" || role === "manager";
 
   async function handOver(id: string, number: number) {
     const token = getToken();
@@ -163,31 +165,16 @@ export default function FloorPage() {
                 )}
               </section>
 
-              {live.length === 0 ? (
-                <div className="card p-6">
-                  <div className="mb-3 grid h-10 w-10 place-items-center rounded-xl bg-[#f3d0c8] text-lg">⌀</div>
-                  <h2 className="display text-2xl">Get your first ticket in three steps</h2>
-                  <p className="mt-2 text-sm leading-6 text-[var(--ink-soft)]">
-                    Print a QR, open the kitchen screen, then order from a phone. Tickets appear here the moment they are sent.
-                  </p>
-                  <ol className="mt-4 space-y-2 text-sm">
-                    {[
-                      "Print a table QR on Tables",
-                      "Open the kitchen board on a laptop or tablet",
-                      "Scan the QR and send a test order",
-                    ].map((step, i) => (
-                      <li key={step} className="flex gap-3">
-                        <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-[var(--paper-2)] text-xs font-semibold">
-                          {i + 1}
-                        </span>
-                        <span className="pt-0.5">{step}</span>
-                      </li>
-                    ))}
+              {live.length === 0 && canSetUp ? (
+                <section className="card p-5" aria-labelledby="first-order-heading">
+                  <h2 id="first-order-heading" className="display text-2xl">Set up your first guest order</h2>
+                  <ol className="mt-4 list-decimal space-y-3 pl-5 text-sm text-[var(--ink-soft)]">
+                    <li><Link href="/app/menu?setup=1" className="font-semibold text-[var(--ink)] underline">Import your menu</Link> by pasting your dishes and prices.</li>
+                    <li><Link href="/app/tables" className="font-semibold text-[var(--ink)] underline">Download a table QR</Link> from Tables. Print it and scan it from a phone.</li>
+                    <li>Open the guest menu from that scan, or use <strong>Preview guest menu</strong> in Tables. Send a practice order with a note for the kitchen.</li>
+                    <li><Link href="/app/kitchen" className="font-semibold text-[var(--ink)] underline">Check the kitchen board</Link> for that ticket, then cancel the practice order before service.</li>
                   </ol>
-                  <Link href="/app/tables" className="btn btn-chili mt-5">
-                    Print table QR codes
-                  </Link>
-                </div>
+                </section>
               ) : (
                 <section className="card p-5">
                   <h2 className="display text-2xl">Live kitchen queue</h2>

@@ -35,6 +35,7 @@ export interface GuestOrderInput {
   lines: CreateOrderLine[];
   channel?: 'qr' | 'staff';
   expectedTotalMinor?: number;
+  guestBillKeyHash?: string;
 }
 
 export class OrdersService {
@@ -114,8 +115,8 @@ export class OrdersService {
         await tx.query(
       `insert into orders (id, restaurant_id, table_id, fulfillment_type, order_number, business_date, channel, status,
                            customer_label, subtotal_minor, tax_minor, total_minor, paid_minor,
-                           note, client_ref, created_at, tax_rate_snapshot_bp, tax_inclusive_snapshot, table_session_id)
-       values ($1, $2, $3, $4, $5, $6, $7, 'new', $8, $9, $10, $11, 0, $12, $13, $14, $15, $16, $17)`,
+                           note, client_ref, created_at, tax_rate_snapshot_bp, tax_inclusive_snapshot, table_session_id, guest_bill_key_hash)
+       values ($1, $2, $3, $4, $5, $6, $7, 'new', $8, $9, $10, $11, 0, $12, $13, $14, $15, $16, $17, $18)`,
       [
         orderId,
         input.restaurantId,
@@ -134,6 +135,7 @@ export class OrdersService {
         restaurant.taxRateBp,
         restaurant.taxInclusive,
         sessionId,
+        sessionId && input.channel !== 'staff' ? input.guestBillKeyHash ?? null : null,
       ],
         );
 
@@ -699,7 +701,16 @@ export class OrdersService {
 
   async list(
     restaurantId: string,
-    filter: { status?: string; businessDate?: string; limit?: number; activeOnly?: boolean; recentServed?: boolean; includeOpenBills?: boolean; tableSessionId?: string },
+    filter: {
+      status?: string;
+      businessDate?: string;
+      limit?: number;
+      activeOnly?: boolean;
+      recentServed?: boolean;
+      includeOpenBills?: boolean;
+      tableSessionId?: string;
+      guestBill?: { tableId: string; keyHash: string };
+    },
   ) {
     const conditions = ['o.restaurant_id = $1'];
     const values: unknown[] = [restaurantId];
@@ -718,7 +729,12 @@ export class OrdersService {
     }
     let limit = '';
     // Service boards need every open ticket. Cap only history queries.
-    if (filter.tableSessionId) {
+    if (filter.guestBill) {
+      const tableParam = values.push(filter.guestBill.tableId);
+      const keyParam = values.push(filter.guestBill.keyHash);
+      conditions.push(`o.table_id = $${tableParam} and o.guest_bill_key_hash = $${keyParam}
+        and s.id is not null and s.closed_at is null and o.status not in ('cancelled', 'void')`);
+    } else if (filter.tableSessionId) {
       values.push(filter.tableSessionId);
       conditions.push(`o.table_session_id = $${values.length}`);
     } else if (filter.includeOpenBills) {
@@ -765,6 +781,37 @@ export class OrdersService {
     return businessDateFor(new Date(), restaurant.timezone);
   }
 
+  async getOpenTableBillForGuest(restaurantId: string, tableId: string, keyHash: string) {
+    const billable = await this.list(restaurantId, { guestBill: { tableId, keyHash } });
+    if (!billable.length) return null;
+    const subtotalMinor = billable.reduce((sum, t) => sum + t.subtotalMinor, 0);
+    const taxMinor = billable.reduce((sum, t) => sum + t.taxMinor, 0);
+    const totalMinor = billable.reduce((sum, t) => sum + t.totalMinor, 0);
+    const paidMinor = billable.reduce((sum, t) => sum + t.paidMinor, 0);
+    return {
+      ticketCount: billable.length,
+      subtotalMinor,
+      taxMinor,
+      totalMinor,
+      paidMinor,
+      balanceDueMinor: Math.max(0, totalMinor - paidMinor),
+      tickets: billable.map((t) => ({
+        id: t.id,
+        orderNumber: t.orderNumber,
+        status: t.status,
+        totalMinor: t.totalMinor,
+        paidMinor: t.paidMinor,
+        createdAt: t.createdAt,
+        items: t.items.map((item) => ({
+          id: item.id,
+          name: item.name,
+          quantity: item.quantity,
+          lineTotalMinor: item.lineTotalMinor,
+          modifiers: item.modifiers.map((m) => m.name),
+        })),
+      })),
+    };
+  }
 }
 
 function allowedItemTransitions(from: string): Array<'pending' | 'preparing' | 'ready'> {

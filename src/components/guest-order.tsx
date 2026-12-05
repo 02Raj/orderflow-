@@ -37,6 +37,30 @@ interface CartLine {
   modifierNames: string[];
 }
 
+interface GuestTableBill {
+  ticketCount: number;
+  subtotalMinor: number;
+  taxMinor: number;
+  totalMinor: number;
+  paidMinor: number;
+  balanceDueMinor: number;
+  tickets: {
+    id: string;
+    orderNumber: number;
+    status: string;
+    totalMinor: number;
+    paidMinor: number;
+    createdAt: string;
+    items: {
+      id: string;
+      name: string;
+      quantity: number;
+      lineTotalMinor: number;
+      modifiers: string[];
+    }[];
+  }[];
+}
+
 interface PendingAttempt {
   clientRef: string;
   customerName?: string;
@@ -83,10 +107,15 @@ export default function GuestOrderPage() {
   const [trackingError, setTrackingError] = useState(false);
   const [cartNotice, setCartNotice] = useState("");
   const [reviewRequired, setReviewRequired] = useState(false);
+  const [tableBill, setTableBill] = useState<GuestTableBill | null>(null);
+  const [billStatus, setBillStatus] = useState<"loading" | "ready" | "unavailable">("loading");
+  const [billKey, setBillKey] = useState<string | null>(null);
+  const [showBill, setShowBill] = useState(false);
   const sending = useRef(false);
   const menuPath = `/public/venues/${encodeURIComponent(slug)}/${pickup ? "pickup" : `tables/${encodeURIComponent(token)}`}`;
   const pendingKey = `orderflow:pending:${slug}:${token ?? "pickup"}`;
   const placedKey = `orderflow:placed:${slug}:${token ?? "pickup"}`;
+  const billStorageKey = `orderflow:bill:${slug}:${token}`;
   const trackingFinished = placed?.status === "served" || placed?.status === "cancelled";
 
   useEffect(() => {
@@ -121,7 +150,52 @@ export default function GuestOrderPage() {
   }, [menuPath]);
 
   useEffect(() => {
+    if (pickup || !billKey || !showBill) return;
+    let request: AbortController | undefined;
+    const loadBill = async () => {
+      if (document.visibilityState === "hidden" || request) return;
+      const controller = new AbortController();
+      request = controller;
+      try {
+        const result = await api<GuestTableBill | null>(`${menuPath}/bill`, {
+          headers: { "X-Guest-Bill-Key": billKey },
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]),
+        });
+        if (controller.signal.aborted) return;
+        setTableBill(result);
+        setBillStatus("ready");
+      } catch {
+        if (!controller.signal.aborted) {
+          setTableBill(null);
+          setBillStatus("unavailable");
+        }
+      } finally {
+        if (request === controller) request = undefined;
+      }
+    };
+    const showUnavailable = () => {
+      request?.abort();
+      request = undefined;
+      setTableBill(null);
+      setBillStatus("unavailable");
+    };
+    const interval = window.setInterval(loadBill, 15_000);
+    window.addEventListener("online", loadBill);
+    window.addEventListener("offline", showUnavailable);
+    document.addEventListener("visibilitychange", loadBill);
+    void loadBill();
+    return () => {
+      request?.abort();
+      window.clearInterval(interval);
+      window.removeEventListener("online", loadBill);
+      window.removeEventListener("offline", showUnavailable);
+      document.removeEventListener("visibilitychange", loadBill);
+    };
+  }, [menuPath, pickup, showBill, billKey]);
+
+  useEffect(() => {
     const timer = window.setTimeout(() => {
+      if (!pickup) setBillKey(sessionStorage.getItem(billStorageKey));
       const saved = sessionStorage.getItem(pendingKey);
       if (saved) {
         try {
@@ -136,7 +210,13 @@ export default function GuestOrderPage() {
       setTrackingId(sessionStorage.getItem(placedKey));
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [pendingKey, placedKey]);
+  }, [billStorageKey, pendingKey, pickup, placedKey]);
+
+  function openBill() {
+    setTableBill(null);
+    setBillStatus("loading");
+    setShowBill(true);
+  }
 
   useEffect(() => {
     if (!trackingId || trackingFinished) return;
@@ -253,13 +333,21 @@ export default function GuestOrderPage() {
       };
       setAttempt(request);
       sessionStorage.setItem(pendingKey, JSON.stringify(request));
+      const billAccessKey = pickup ? null : sessionStorage.getItem(billStorageKey) ?? crypto.randomUUID();
+      if (billAccessKey) sessionStorage.setItem(billStorageKey, billAccessKey);
       const order = await api<GuestTicket>(
         `${menuPath}/orders`,
         {
-        method: "POST",
-        signal: AbortSignal.timeout(10000),
-          json: { clientRef: request.clientRef, customerName: request.customerName, note: request.note,
-            expectedTotalMinor: request.expectedTotalMinor, lines: request.lines },
+          method: "POST",
+          signal: AbortSignal.timeout(10_000),
+          headers: billAccessKey ? { "X-Guest-Bill-Key": billAccessKey } : undefined,
+          json: {
+            clientRef: request.clientRef,
+            customerName: request.customerName,
+            note: request.note,
+            expectedTotalMinor: request.expectedTotalMinor,
+            lines: request.lines,
+          },
         },
       );
       sessionStorage.removeItem(pendingKey);
@@ -269,6 +357,7 @@ export default function GuestOrderPage() {
       setTrackingId(order.id);
       setCart([]);
       setCartNotice("");
+      setBillKey(billAccessKey);
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
         sessionStorage.removeItem(pendingKey);
@@ -356,9 +445,26 @@ export default function GuestOrderPage() {
               : `Table ${data.table?.number}. Pay at the table as usual.`}
         </p>
         {trackingError ? <p className="mt-3 text-sm text-[var(--chili)]">Status is temporarily unavailable. Your order number is saved here.</p> : null}
-        <button className="btn btn-ghost mt-8" onClick={dismissTracking}>
-          Order something else
-        </button>
+        <div className="mt-8 flex flex-wrap justify-center gap-3">
+          <button className="btn btn-ghost" onClick={dismissTracking}>
+            Order something else
+          </button>
+          {!pickup && billKey && (
+            <button type="button" className="btn btn-ink" aria-haspopup="dialog" onClick={openBill}>
+              View table bill
+            </button>
+          )}
+        </div>
+        <GuestTableBillModal
+          open={showBill}
+          bill={tableBill}
+          status={billStatus}
+          tableNumber={data.table?.number}
+          currency={data.restaurant.currency}
+          locale={data.restaurant.locale}
+          taxLabel={data.restaurant.taxLabel}
+          onClose={() => setShowBill(false)}
+        />
       </main>
     );
   }
@@ -389,6 +495,24 @@ export default function GuestOrderPage() {
           <p className="mt-3 rounded-xl bg-[#f3d0c8] px-3 py-2 text-sm">
             {data.orderingMessage ?? "This venue is not taking digital orders right now."}
           </p>
+        ) : null}
+        {!pickup && billKey ? (
+          <button
+            type="button"
+            aria-haspopup="dialog"
+            onClick={openBill}
+            className="mt-4 flex w-full items-center justify-between rounded-xl border border-[var(--rule)] bg-[var(--ticket)] px-4 py-3 text-left text-sm shadow-xs transition hover:border-[var(--ink)]"
+          >
+            <span>
+              <strong className="block font-semibold text-[var(--ink)]">
+                View table bill
+              </strong>
+              <span className="text-xs text-[var(--ink-soft)]">
+                Orders placed from this tab
+              </span>
+            </span>
+            <span aria-hidden="true" className="font-semibold text-[var(--chili-dark)]">→</span>
+          </button>
         ) : null}
       </header>
 
@@ -508,7 +632,135 @@ export default function GuestOrderPage() {
           </div>
         </footer>
       ) : null}
+      <GuestTableBillModal
+        open={showBill}
+        bill={tableBill}
+        status={billStatus}
+        tableNumber={data.table?.number}
+        currency={data.restaurant.currency}
+        locale={data.restaurant.locale}
+        taxLabel={data.restaurant.taxLabel}
+        onClose={() => setShowBill(false)}
+      />
     </main>
+  );
+}
+
+function GuestTableBillModal({
+  open,
+  bill,
+  status,
+  tableNumber,
+  currency,
+  locale,
+  taxLabel,
+  onClose,
+}: {
+  open: boolean;
+  bill: GuestTableBill | null;
+  status: "loading" | "ready" | "unavailable";
+  tableNumber?: number;
+  currency: string;
+  locale: string;
+  taxLabel: string;
+  onClose: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const element = dialog.current;
+    if (open && element && !element.open) element.showModal();
+    if (!open && element?.open) element.close();
+  }, [open]);
+  const money = (minor: number) => formatMoney(minor, currency, locale);
+  return (
+    <dialog
+      ref={dialog}
+      aria-labelledby="guest-table-bill-title"
+      className="fixed inset-x-0 top-auto bottom-0 m-0 max-h-[85dvh] w-full max-w-none overflow-y-auto rounded-t-2xl border border-[var(--rule)] bg-[var(--ticket)] p-0 text-left text-[var(--ink)] shadow-[var(--shadow)] backdrop:bg-black/50 sm:inset-0 sm:m-auto sm:max-w-md sm:rounded-2xl"
+      onClose={onClose}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) event.currentTarget.close();
+      }}
+    >
+      <div className="p-5">
+        <div className="flex items-start justify-between gap-3 border-b border-[var(--rule)] pb-3">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-wider text-[var(--chili-dark)]">
+              Table {tableNumber ?? ""} · Your orders
+            </p>
+            <h2 id="guest-table-bill-title" className="display text-2xl">
+              Your table bill
+            </h2>
+          </div>
+          <button type="button" onClick={() => dialog.current?.close()} className="btn btn-ghost min-h-11 px-3 text-sm">
+            Close
+          </button>
+        </div>
+
+        {status === "loading" ? (
+          <p className="mt-4 text-sm" role="status">Checking your bill…</p>
+        ) : status === "unavailable" ? (
+          <p className="mt-4 text-sm" role="alert">Your current balance is unavailable. Please check with staff or wait for the connection to return.</p>
+        ) : !bill ? (
+          <p className="mt-4 text-sm" role="status">There are no open orders from this tab.</p>
+        ) : <>
+        <div className="mt-4 space-y-4">
+          {bill.tickets.map((ticket) => (
+            <div key={ticket.id} className="rounded-xl border border-[var(--rule)] bg-white p-3.5 text-sm">
+              <div className="flex items-center justify-between border-b border-dashed border-[var(--rule)] pb-2 text-xs">
+                <strong className="font-semibold">Order #{ticket.orderNumber}</strong>
+                <span className="rounded-full bg-[var(--paper-2)] px-2 py-0.5 font-medium capitalize">
+                  {ticket.status}
+                </span>
+              </div>
+              <ul className="mt-2 space-y-1.5">
+                {ticket.items.map((item) => (
+                  <li key={item.id} className="flex items-start justify-between gap-3">
+                    <span>
+                      <span>{item.quantity}× {item.name}</span>
+                      {item.modifiers.length > 0 && (
+                        <span className="block text-xs text-[var(--ink-soft)]">
+                          {item.modifiers.join(", ")}
+                        </span>
+                      )}
+                    </span>
+                    <span className="shrink-0 font-medium">{money(item.lineTotalMinor)}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
+
+        <div className="mt-4 space-y-1.5 border-t border-[var(--rule)] pt-3 text-sm">
+          <div className="flex justify-between text-[var(--ink-soft)]">
+            <span>Subtotal</span>
+            <span>{money(bill.subtotalMinor)}</span>
+          </div>
+          {bill.taxMinor > 0 && (
+            <div className="flex justify-between text-[var(--ink-soft)]">
+              <span>{taxLabel}</span>
+              <span>{money(bill.taxMinor)}</span>
+            </div>
+          )}
+          {bill.paidMinor > 0 && (
+            <div className="flex justify-between text-[var(--sage)]">
+              <span>Paid</span>
+              <span>-{money(bill.paidMinor)}</span>
+            </div>
+          )}
+          <div className="flex justify-between pt-1 text-base font-bold">
+            <span>Balance due</span>
+            <span>{money(bill.balanceDueMinor)}</span>
+          </div>
+        </div>
+
+        <p className="mt-3 text-xs text-[var(--ink-soft)]">
+          This shows orders placed from this tab. Ask staff for the full table bill and pay at the table or counter.
+        </p>
+        </>}
+      </div>
+    </dialog>
   );
 }
 

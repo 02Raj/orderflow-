@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { dispatchAdmin } from './admin';
 import { userFromToken, type VenueSession } from './jwt';
 import { HttpError, UnauthorizedException, NotFoundException, BadRequestException } from './errors';
@@ -73,6 +73,15 @@ function bearer(request: NextRequest): string | null {
   return header?.startsWith('Bearer ') ? header.slice(7) : null;
 }
 
+function guestBillKeyHash(request: Request): string | undefined {
+  const key = request.headers.get('x-guest-bill-key');
+  if (key === null) return undefined;
+  if (!/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/.test(key)) {
+    throw new BadRequestException('Invalid guest bill key');
+  }
+  return createHash('sha256').update(key).digest('hex');
+}
+
 async function requireUser(request: NextRequest, auth: Awaited<ReturnType<typeof getServices>>['auth']): Promise<VenueSession> {
   const token = bearer(request);
   if (!token) throw new UnauthorizedException('Missing bearer token');
@@ -120,7 +129,7 @@ export async function dispatch(request: NextRequest, segments: string[]): Promis
 
     if (method === 'GET' && path === '/health') {
       const started = Date.now();
-      await svc.db.query('select 1');
+      await svc.db.query('select guest_bill_key_hash from orders limit 0');
       return json({
         status: 'ok',
         database: svc.db.mode,
@@ -407,7 +416,7 @@ export async function dispatch(request: NextRequest, segments: string[]): Promis
     }
 
     if (method === 'GET' && path === '/orders/stream') {
-      return sse(user!, svc.orders, async () => { await requireUser(request, svc.auth); });
+      return sse(user!, svc.orders, request.signal, async () => { await requireUser(request, svc.auth); });
     }
 
     if (path === '/orders/kitchen-screens') {
@@ -538,6 +547,16 @@ export async function dispatch(request: NextRequest, segments: string[]): Promis
       return json(await svc.orders.findById(user!.restaurantId, orderGet.id));
     }
 
+    const guestBillRoute = method === 'GET' ? match(path, '/public/venues/:slug/tables/:token/bill') : null;
+    if (guestBillRoute) {
+      const keyHash = guestBillKeyHash(request);
+      if (!keyHash) throw new UnauthorizedException('Open your bill from the browser tab used to order.');
+      const table = await svc.tables.findByToken(guestBillRoute.slug, guestBillRoute.token);
+      if (!table) throw new NotFoundException('This QR code is not active');
+      const bill = await svc.orders.getOpenTableBillForGuest(table.restaurantId, table.tableId, keyHash);
+      return NextResponse.json(bill, { headers: { 'Cache-Control': 'private, no-store' } });
+    }
+
     const suffix = method === 'POST' ? '/orders' : '';
     const guestRoute = method === 'GET' || method === 'POST'
       ? match(path, `/public/venues/:slug/tables/:token${suffix}`) ??
@@ -581,11 +600,16 @@ export async function dispatch(request: NextRequest, segments: string[]): Promis
           tableId: table?.tableId,
           fulfillmentType: pickup ? 'takeaway' : 'dine_in',
           clientRef: body.clientRef,
+          guestBillKeyHash: table ? guestBillKeyHash(request) : undefined,
           customerLabel: body.customerName,
           note: body.note,
           lines: body.lines,
           expectedTotalMinor: body.expectedTotalMinor,
         }, async () => {
+          if (table) {
+            throttle(clientKey(request, `dine-in:${table.tableId}`), 24, 60);
+            throttle(`dine-in-table:${table.tableId}`, 60, 60);
+          }
           if (pickup && !restaurant.pickupEnabled) throw new BadRequestException('This restaurant is not taking pickup orders right now.');
           if ((await svc.billing.status(restaurant.id)).accessBlocked) {
             throw new BadRequestException('This restaurant is not accepting digital orders right now.');
@@ -704,21 +728,33 @@ export async function dispatch(request: NextRequest, segments: string[]): Promis
   }
 }
 
-function sse(user: AuthenticatedUser, orders: Awaited<ReturnType<typeof getServices>>['orders'], validateSession: () => Promise<void>) {
+function sse(user: AuthenticatedUser, orders: Awaited<ReturnType<typeof getServices>>['orders'], signal: AbortSignal, validateSession: () => Promise<void>) {
   const encoder = new TextEncoder();
   const channel = `orders:${user.restaurantId}`;
   let heartbeat: ReturnType<typeof setInterval> | undefined;
   let onEvent: ((payload: { type: string; order: unknown }) => void) | undefined;
+  let onAbort: (() => void) | undefined;
   let closed = false;
   let sessionCheck: Promise<void> | undefined;
   function cleanup() {
     closed = true;
     if (heartbeat) clearInterval(heartbeat);
     if (onEvent) orders.events.off(channel, onEvent);
+    if (onAbort) signal.removeEventListener('abort', onAbort);
   }
 
   const stream = new ReadableStream({
     start(controller) {
+      onAbort = () => {
+        if (closed) return;
+        cleanup();
+        controller.close();
+      };
+      if (signal.aborted) {
+        onAbort();
+        return;
+      }
+      signal.addEventListener('abort', onAbort, { once: true });
       controller.enqueue(encoder.encode(`event: ready\ndata: ${JSON.stringify({ ok: true })}\n\n`));
       const send = async (message: string) => {
         try {
@@ -727,7 +763,7 @@ function sse(user: AuthenticatedUser, orders: Awaited<ReturnType<typeof getServi
           await sessionCheck;
           if (!closed) controller.enqueue(encoder.encode(message));
         } catch {
-          if (!closed) { cleanup(); controller.close(); }
+          onAbort?.();
         }
       };
       onEvent = (payload) => {

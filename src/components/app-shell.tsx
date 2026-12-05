@@ -10,7 +10,6 @@ import { BillingStatus, Restaurant, VenueLocation } from "@/lib/types";
 import { useOrderStream } from "@/lib/use-order-stream";
 import { playNewOrderSound, playReadyBellSound } from "@/lib/kitchen-sound";
 import { Icons } from "@/components/icons";
-import { OnboardingModal } from "@/components/onboarding-modal";
 import { DemoTourModal } from "@/components/demo-tour-modal";
 
 const NAV = [
@@ -243,7 +242,6 @@ export function AppShell({ children }: { children: ReactNode }) {
         </nav>
       </aside>
       <section className="min-w-0">
-        <OnboardingModal />
         <DemoTourModal
           userEmail={user.email}
           externalOpen={tourOpen}

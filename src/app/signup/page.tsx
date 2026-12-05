@@ -173,7 +173,7 @@ export default function SignupPage() {
           JSON.stringify({ kitchenType, goal, currentSetup, city }),
         );
       }
-      window.location.assign("/app?welcome=1");
+      window.location.assign("/app");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not create venue");
     } finally {

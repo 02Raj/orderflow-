@@ -5,6 +5,7 @@ import { ModifierGroupEditor } from "@/components/modifier-group-editor";
 import { api, formatMoney } from "@/lib/api";
 import { getToken } from "@/lib/session";
 import { MenuCategory, MenuItem, Restaurant } from "@/lib/types";
+import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
 
 const fetchMenu = (token: string, signal?: AbortSignal) =>
@@ -143,9 +144,11 @@ export default function MenuPage() {
             title="Menu"
             copy="Paste the list you already use. Category on its own line with a colon, then each dish and price."
           />
-          {setup && categories.length === 0 ? (
+          {setup ? (
             <div className="mt-4 rounded-xl border border-[#ead7a4] bg-[#fff4d6] px-4 py-3 text-sm">
-              <strong>Step 1 of 3.</strong> Import your menu, then print table QR codes.
+              {items.some((item) => item.isAvailable) ? (
+                <Link href="/app/tables" className="font-semibold underline">Continue to table QR codes</Link>
+              ) : "Add an available menu item before sending your first guest order."}
             </div>
           ) : null}
           {error ? <p className="mt-3 text-sm text-[var(--chili)]">{error}</p> : null}

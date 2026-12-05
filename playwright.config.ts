@@ -35,7 +35,7 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: 'npx next dev --webpack -p 43124 -H 127.0.0.1',
+    command: 'node node_modules/next/dist/bin/next dev --webpack -p 43124 -H 127.0.0.1',
     url: 'http://127.0.0.1:43124/api/health',
     reuseExistingServer: false,
     timeout: 120_000,

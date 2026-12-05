@@ -75,7 +75,7 @@ export default function LocationsPage() {
         json: { name, countryCode, taxRegion: taxRegion || undefined },
       });
       setCreatedId(created.id);
-      await openLocation(created.id, "/app?welcome=1");
+      await openLocation(created.id);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Could not add the location.");
       setBusy(false);
@@ -144,7 +144,7 @@ export default function LocationsPage() {
           )}
           {error && <p className="mt-4 text-sm text-[var(--chili-dark)]" role="alert">{error}</p>}
           {createdId ? (
-            <button type="button" className="btn btn-chili mt-5" disabled={busy} onClick={() => void open(createdId, "/app?welcome=1")}>
+            <button type="button" className="btn btn-chili mt-5" disabled={busy} onClick={() => void open(createdId, "/app")}>
               {busy ? "Opening location…" : "Open new location"}
             </button>
           ) : (

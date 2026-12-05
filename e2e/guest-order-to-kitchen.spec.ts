@@ -1,11 +1,16 @@
 import { expect, test } from '@playwright/test';
 
 test.describe('Guest QR Order to Live Kitchen Flow', () => {
-  test('guest places a table QR order and kitchen walks it from Accept to Served', async ({ page, context }) => {
-    // 1. Owner signs in via 1-Click Live Demo and grabs Table 1 guest QR URL
-    await page.goto('/login');
-    await page.getByRole('button', { name: /Owner & Floor/i }).click();
-    await page.waitForURL(/\/app/);
+  test('guest places a table QR order and kitchen walks it from Accept to Served', async ({ page, browser }) => {
+    test.setTimeout(90_000);
+    const login = await page.request.post('/api/auth/login', {
+      data: { email: 'owner@harbourandrye.demo', password: 'harbour-demo' },
+    });
+    expect(login.ok()).toBeTruthy();
+    await page.addInitScript(({ token, user }) => {
+      localStorage.setItem('orderflow.token', token);
+      localStorage.setItem('orderflow.user', JSON.stringify(user));
+    }, await login.json());
 
     await page.goto('/app/tables');
     await page.getByText('Table 1').first().click();
@@ -14,8 +19,8 @@ test.describe('Guest QR Order to Live Kitchen Flow', () => {
     const guestHref = await guestLink.getAttribute('href');
     expect(guestHref).toBeTruthy();
 
-    // 2. Guest opens the table QR menu in a separate tab (unauthenticated)
-    const guestPage = await context.newPage();
+    // Guest opens the table QR menu in a separate browser context.
+    const guestPage = await browser.newPage();
     await guestPage.goto(guestHref!);
     const dishButton = guestPage.getByRole('button', { name: /Whipped feta/i });
     await expect(dishButton).toBeVisible();
@@ -33,12 +38,42 @@ test.describe('Guest QR Order to Live Kitchen Flow', () => {
 
     const note = `E2E-NO-ONION-${Date.now()}`;
     await guestPage.getByPlaceholder('Allergies or notes for the kitchen').fill(note);
+    await guestPage.route('**/api/public/venues/**/orders', async (route) => {
+      const response = await route.fetch();
+      expect(response.ok()).toBeTruthy();
+      await route.abort('connectionreset');
+    }, { times: 1 });
     await guestPage.getByRole('button', { name: /Send ticket/i }).click();
+    await guestPage.getByRole('button', { name: /Retry same ticket/i }).click();
 
     await expect(guestPage.getByText(/Sent · Waiting for kitchen/i)).toBeVisible();
     const ticketHeading = await guestPage.locator('h1').textContent();
     const ticketNumber = ticketHeading?.trim() ?? '';
     expect(ticketNumber).toMatch(/^#\d+/);
+
+    // Guest can view their running table bill right from their phone
+    const viewBillBtn = guestPage.getByRole('button', { name: /View table bill/i });
+    await expect(viewBillBtn).toBeVisible();
+    await viewBillBtn.click();
+    const billDialog = guestPage.getByRole('dialog', { name: /Your table bill/i });
+    await expect(billDialog).toBeVisible();
+    await expect(billDialog.getByText(new RegExp(`Order ${ticketNumber}`))).toBeVisible();
+    await expect(billDialog.getByText(/Balance due/i)).toBeVisible();
+    await expect(billDialog.getByRole('button', { name: 'Close' })).toBeFocused();
+    await guestPage.keyboard.press('Escape');
+    await expect(billDialog).toBeHidden();
+    await expect(viewBillBtn).toBeFocused();
+
+    const billPath = '**/api/public/venues/**/bill';
+    await guestPage.route(billPath, (route) => route.fulfill({ status: 503, json: { message: 'Unavailable' } }));
+    await viewBillBtn.click();
+    await expect(billDialog.getByRole('alert')).toContainText('Your current balance is unavailable');
+    await expect(billDialog.getByText(/Balance due/i)).toHaveCount(0);
+    await guestPage.unroute(billPath);
+    await guestPage.evaluate(() => window.dispatchEvent(new Event('online')));
+    await expect(billDialog.getByText(/Balance due/i)).toBeVisible();
+    await billDialog.getByRole('button', { name: 'Close' }).click();
+    await expect(billDialog).toBeHidden();
 
     // 3. Kitchen screen receives the ticket and walks it Accept -> Start cooking -> Mark all items ready -> Served
     await page.goto('/kitchen');
