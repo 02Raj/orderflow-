@@ -1,9 +1,11 @@
-import { BadRequestException, NotFoundException } from '../errors';
+import { BadRequestException, HttpError, NotFoundException } from '../errors';
+import { IMAGE_TYPES, ImageStorage, MAX_IMAGE_BYTES, sniffImage } from './image-storage';
 import type { ModifierGroup } from '../../lib/types';
 import { randomUUID } from 'node:crypto';
 import { DatabaseService } from '../database/database.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthenticatedUser } from '../common/types';
+import { normalizeAllergens, normalizeDietary } from '../../lib/allergens';
 
 export interface MenuCategory {
   id: string;
@@ -29,6 +31,9 @@ export interface MenuItem {
   sortOrder: number;
   imageUrl: string | null;
   prepStation: string | null;
+  allergens: string[];
+  dietary: string[];
+  allergensConfirmed: boolean;
   modifiers: MenuModifier[];
   modifierGroups?: ModifierGroup[];
 }
@@ -37,7 +42,88 @@ export class MenuService {
   constructor(
     private readonly db: DatabaseService,
     private readonly audit: AuditService,
+    private readonly images: ImageStorage | null = null,
   ) {}
+
+  private imageStore(): ImageStorage {
+    if (!this.images) throw new HttpError(503, 'Photo uploads are not configured.');
+    return this.images;
+  }
+
+  /** Deletes a replaced photo, but only one this store issued under this restaurant's folder. */
+  private async discardImage(restaurantId: string, url: string | null) {
+    const path = url && this.images?.pathFromUrl(url);
+    if (!path || !path.startsWith(`${restaurantId}/`)) return;
+    await this.images!.remove(path).catch((err) => console.error('Could not delete old dish photo', err));
+  }
+
+  /** Uploads a new photo, swaps it in atomically, then removes the previous one. */
+  async setItemImage(user: AuthenticatedUser, itemId: string, bytes: Uint8Array, contentType: string | null) {
+    const store = this.imageStore();
+    if (bytes.length > MAX_IMAGE_BYTES) throw new HttpError(413, 'Photo is too large. The limit is 300 KB.');
+    const type = sniffImage(bytes);
+    if (!type || type !== contentType?.split(';')[0].trim()) {
+      throw new BadRequestException('Upload a JPEG or WebP photo.');
+    }
+    await this.findItem(user.restaurantId, itemId);
+    const path = `${user.restaurantId}/${itemId}/${randomUUID()}.${IMAGE_TYPES[type]}`;
+    await store.put(path, bytes, type);
+    const url = store.publicUrl(path);
+    let previous: string | null;
+    try {
+      previous = await this.db.transaction(async (tx) => {
+        const row = await tx.one<{ imageUrl: string | null }>(
+          `select image_url as "imageUrl" from menu_items where id = $1 and restaurant_id = $2 for update`,
+          [itemId, user.restaurantId],
+        );
+        if (!row) throw new NotFoundException('Menu item not found');
+        await tx.query(`update menu_items set image_url = $1, updated_at = now() where id = $2 and restaurant_id = $3`, [
+          url,
+          itemId,
+          user.restaurantId,
+        ]);
+        return row.imageUrl;
+      });
+    } catch (err) {
+      await store.remove(path).catch(() => undefined);
+      throw err;
+    }
+    await this.discardImage(user.restaurantId, previous);
+    await this.audit.record({
+      restaurantId: user.restaurantId,
+      userId: user.id,
+      action: 'menu.item.image',
+      entity: 'menu_item',
+      entityId: itemId,
+      metadata: { bytes: bytes.length, type },
+    });
+    return this.findItem(user.restaurantId, itemId);
+  }
+
+  async removeItemImage(user: AuthenticatedUser, itemId: string) {
+    const previous = await this.db.transaction(async (tx) => {
+      const row = await tx.one<{ imageUrl: string | null }>(
+        `select image_url as "imageUrl" from menu_items where id = $1 and restaurant_id = $2 for update`,
+        [itemId, user.restaurantId],
+      );
+      if (!row) throw new NotFoundException('Menu item not found');
+      await tx.query(`update menu_items set image_url = null, updated_at = now() where id = $1 and restaurant_id = $2`, [
+        itemId,
+        user.restaurantId,
+      ]);
+      return row.imageUrl;
+    });
+    await this.discardImage(user.restaurantId, previous);
+    await this.audit.record({
+      restaurantId: user.restaurantId,
+      userId: user.id,
+      action: 'menu.item.image_removed',
+      entity: 'menu_item',
+      entityId: itemId,
+      metadata: {},
+    });
+    return this.findItem(user.restaurantId, itemId);
+  }
 
   async getMenu(restaurantId: string) {
     const [categories, items, modifiers, groups] = await Promise.all([
@@ -49,7 +135,8 @@ export class MenuService {
       this.db.many<Omit<MenuItem, 'modifiers'>>(
         `select id, category_id as "categoryId", name, description, price_minor as "priceMinor",
                 is_available as "isAvailable", unavailable_reason as "unavailableReason",
-                sort_order as "sortOrder", image_url as "imageUrl", prep_station as "prepStation"
+                sort_order as "sortOrder", image_url as "imageUrl", prep_station as "prepStation",
+                allergens, dietary, allergens_confirmed_at is not null as "allergensConfirmed"
          from menu_items
          where restaurant_id = $1 and archived_at is null order by sort_order, name`,
         [restaurantId],
@@ -227,6 +314,22 @@ export class MenuService {
       >
     > & { unavailableReason?: string | null },
   ) {
+    const updates: string[] = [];
+    const values: unknown[] = [];
+    const tags = patch as { allergens?: unknown; dietary?: unknown };
+    if (tags.allergens !== undefined) {
+      // null withdraws the declaration; an array (even empty) confirms it.
+      const allergens = tags.allergens === null ? [] : normalizeAllergens(tags.allergens);
+      if (!allergens) throw new BadRequestException('Choose allergens from the 14 listed allergens.');
+      values.push(allergens);
+      updates.push(`allergens = $${values.length}`, `allergens_confirmed_at = ${tags.allergens === null ? 'null' : 'now()'}`);
+    }
+    if (tags.dietary !== undefined) {
+      const dietary = normalizeDietary(tags.dietary);
+      if (!dietary) throw new BadRequestException('Choose dietary tags from the listed options.');
+      values.push(dietary);
+      updates.push(`dietary = $${values.length}`);
+    }
     const columns: Record<string, string> = {
       name: 'name',
       priceMinor: 'price_minor',
@@ -238,8 +341,6 @@ export class MenuService {
       imageUrl: 'image_url',
       prepStation: 'prep_station',
     };
-    const updates: string[] = [];
-    const values: unknown[] = [];
     for (const [key, value] of Object.entries(patch)) {
       const column = columns[key];
       if (!column || value === undefined) continue;
@@ -259,6 +360,17 @@ export class MenuService {
       values,
     );
     if (!result.rowCount) throw new NotFoundException('Menu item not found');
+
+    if (tags.allergens !== undefined || tags.dietary !== undefined) {
+      await this.audit.record({
+        restaurantId: user.restaurantId,
+        userId: user.id,
+        action: 'menu.item.allergens',
+        entity: 'menu_item',
+        entityId: itemId,
+        metadata: { allergens: tags.allergens ?? undefined, dietary: tags.dietary ?? undefined },
+      });
+    }
 
     if (patch.isAvailable !== undefined) {
       await this.audit.record({
@@ -338,7 +450,8 @@ export class MenuService {
     const item = await this.db.one<Omit<MenuItem, 'modifiers'>>(
       `select id, category_id as "categoryId", name, description, price_minor as "priceMinor",
               is_available as "isAvailable", unavailable_reason as "unavailableReason",
-              sort_order as "sortOrder", image_url as "imageUrl", prep_station as "prepStation"
+              sort_order as "sortOrder", image_url as "imageUrl", prep_station as "prepStation",
+                allergens, dietary, allergens_confirmed_at is not null as "allergensConfirmed"
        from menu_items where id = $1 and restaurant_id = $2`,
       [id, restaurantId],
     );

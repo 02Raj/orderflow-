@@ -5,6 +5,7 @@ import { userFromToken, type VenueSession } from './jwt';
 import { HttpError, UnauthorizedException, NotFoundException, BadRequestException } from './errors';
 import { assertRole } from './roles';
 import { clientKey, throttle } from './throttle';
+import { MAX_IMAGE_BYTES } from './menu/image-storage';
 import { assertWritableSubscription } from './subscription';
 import { PAYMENTS_ENABLED } from '../lib/payments';
 import { DEMO_ENABLED, DEMO_SLUG } from '../lib/demo';
@@ -66,6 +67,33 @@ async function readJson<T>(request: NextRequest): Promise<T> {
   } catch {
     return {} as T;
   }
+}
+
+/** Reads an upload body, refusing anything over the photo limit without buffering it. */
+async function readImage(request: NextRequest): Promise<Uint8Array> {
+  const tooLarge = () => new HttpError(413, 'Photo is too large. The limit is 300 KB.');
+  if (Number(request.headers.get('content-length') ?? 0) > MAX_IMAGE_BYTES) throw tooLarge();
+  const reader = request.body?.getReader();
+  if (!reader) throw new BadRequestException('Upload a JPEG or WebP photo.');
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > MAX_IMAGE_BYTES) {
+      await reader.cancel();
+      throw tooLarge();
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return bytes;
 }
 
 function bearer(request: NextRequest): string | null {
@@ -373,6 +401,17 @@ export async function dispatch(request: NextRequest, segments: string[]): Promis
       return json(await svc.menu.removeModifierGroup(user!, itemGroup.id, itemGroup.groupId));
     }
 
+    const itemImage = match(path, '/menu/items/:id/image');
+    if (method === 'POST' && itemImage) {
+      assertRole(user!, 'manager');
+      throttle(`menu-image:${user!.restaurantId}`, 30, 600);
+      return json(await svc.menu.setItemImage(user!, itemImage.id, await readImage(request), request.headers.get('content-type')));
+    }
+    if (method === 'DELETE' && itemImage) {
+      assertRole(user!, 'manager');
+      return json(await svc.menu.removeItemImage(user!, itemImage.id));
+    }
+
     const itemId = match(path, '/menu/items/:id');
     if (method === 'PATCH' && itemId) {
       const body = await readJson<Record<string, unknown>>(request);
@@ -484,6 +523,8 @@ export async function dispatch(request: NextRequest, segments: string[]): Promis
         fulfillmentType?: 'dine_in' | 'takeaway';
         customerLabel?: string;
         note?: string;
+        allergyRequest?: unknown;
+        allergyNote?: unknown;
         lines: { menuItemId: string; quantity: number; note?: string; modifierIds?: string[] }[];
       }>(request);
       return json(await svc.orders.createStaffOrder(user!, { ...body, restaurantId: user!.restaurantId },
@@ -588,6 +629,8 @@ export async function dispatch(request: NextRequest, segments: string[]): Promis
           clientRef: string;
           customerName?: string;
           note?: string;
+          allergyRequest?: unknown;
+          allergyNote?: unknown;
           expectedTotalMinor?: number;
           lines: { menuItemId: string; quantity: number; note?: string; modifierIds?: string[]; expectedUnitPriceMinor?: number }[];
         }>(request);
@@ -603,6 +646,8 @@ export async function dispatch(request: NextRequest, segments: string[]): Promis
           guestBillKeyHash: table ? guestBillKeyHash(request) : undefined,
           customerLabel: body.customerName,
           note: body.note,
+          allergyRequest: body.allergyRequest,
+          allergyNote: body.allergyNote,
           lines: body.lines,
           expectedTotalMinor: body.expectedTotalMinor,
         }, async () => {

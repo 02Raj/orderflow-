@@ -57,6 +57,9 @@ export interface MenuItem {
   isAvailable: boolean;
   unavailableReason: string | null;
   imageUrl?: string | null;
+  allergens?: string[];
+  dietary?: string[];
+  allergensConfirmed?: boolean;
   modifiers: MenuModifier[];
   modifierGroups?: ModifierGroup[];
 }
@@ -86,6 +89,8 @@ export interface OrderItem {
   unitPriceMinor?: number;
   lineTotalMinor?: number;
   modifiers?: { name: string; priceAdjustmentMinor?: number }[];
+  /** Declared dish allergens at order time; null when the dish had no declaration. */
+  allergens?: string[] | null;
 }
 
 export interface Order {
@@ -105,6 +110,8 @@ export interface Order {
   taxMinor: number;
   subtotalMinor: number;
   note: string | null;
+  allergyRequest?: string[];
+  allergyNote?: string | null;
   rejectionReason?: string | null;
   createdAt: string;
   updatedAt: string;

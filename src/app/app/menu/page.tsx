@@ -1,6 +1,8 @@
 "use client";
 
 import { PageHeader } from "@/components/ui";
+import { AllergenDialog, AllergenStatus } from "@/components/allergen-info";
+import { DishPhotoDialog } from "@/components/dish-photo";
 import { ModifierGroupEditor } from "@/components/modifier-group-editor";
 import { api, formatMoney } from "@/lib/api";
 import { getToken } from "@/lib/session";
@@ -31,6 +33,8 @@ export default function MenuPage() {
   const [stationItem, setStationItem] = useState<MenuItem | null>(null);
   const [stationError, setStationError] = useState("");
   const [savingStation, setSavingStation] = useState(false);
+  const [allergenItem, setAllergenItem] = useState<MenuItem | null>(null);
+  const [photoItem, setPhotoItem] = useState<MenuItem | null>(null);
   const stations = [...new Set(items.flatMap((item) => item.prepStation ? [item.prepStation] : []))].sort();
 
   async function reload() {
@@ -136,6 +140,52 @@ export default function MenuPage() {
     }
   }
 
+  function renderItem(item: MenuItem) {
+    return (
+      <li key={item.id} className="flex items-start justify-between gap-3 py-3">
+        <div className="flex gap-3">
+          {item.imageUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={item.imageUrl}
+              alt=""
+              className="h-12 w-12 rounded-lg object-cover"
+            />
+          ) : null}
+          <div>
+            <p className={!item.isAvailable ? "line-through opacity-60" : ""}>
+              {item.name}
+            </p>
+            {item.description ? (
+              <p className="text-xs text-[var(--ink-soft)]">{item.description}</p>
+            ) : null}
+            {item.modifiers?.length ? (
+              <p className="text-xs text-[var(--ink-soft)]">
+                {item.modifiers.map((m) => m.name).join(" · ")}
+              </p>
+            ) : null}
+            <AllergenStatus item={item} />
+          </div>
+        </div>
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-x-3 gap-y-1 text-sm">
+          <span>{formatMoney(item.priceMinor, currency, restaurant?.locale)}</span>
+          <button className="min-h-9 text-xs underline" onClick={() => { setStationError(""); setStationItem(item); }}>
+            {item.prepStation ?? "Assign station"}
+          </button>
+          <button className="min-h-9 text-xs underline" onClick={() => setAllergenItem(item)}>
+            Allergens
+          </button>
+          <button className="min-h-9 text-xs underline" onClick={() => setPhotoItem(item)}>
+            Photo
+          </button>
+          <button className="text-xs font-medium text-[var(--chili)]" onClick={() => toggle(item)}>
+            {item.isAvailable ? "Mark sold out" : "Available"}
+          </button>
+        </div>
+      </li>
+    );
+  }
+
   return (
     <div className="grid gap-8 p-5 md:grid-cols-[1fr_320px] md:p-8">
         <div>
@@ -173,42 +223,7 @@ export default function MenuPage() {
                   <ul>
                     {items
                       .filter((item) => item.categoryId === cat.id)
-                      .map((item) => (
-                        <li key={item.id} className="flex items-start justify-between gap-3 py-3">
-                          <div className="flex gap-3">
-                            {item.imageUrl ? (
-                              // eslint-disable-next-line @next/next/no-img-element
-                              <img
-                                src={item.imageUrl}
-                                alt=""
-                                className="h-12 w-12 rounded-lg object-cover"
-                              />
-                            ) : null}
-                            <div>
-                              <p className={!item.isAvailable ? "line-through opacity-60" : ""}>
-                                {item.name}
-                              </p>
-                              {item.description ? (
-                                <p className="text-xs text-[var(--ink-soft)]">{item.description}</p>
-                              ) : null}
-                              {item.modifiers?.length ? (
-                                <p className="text-xs text-[var(--ink-soft)]">
-                                  {item.modifiers.map((m) => m.name).join(" · ")}
-                                </p>
-                              ) : null}
-                            </div>
-                          </div>
-                          <div className="flex items-center gap-3 text-sm">
-                            <span>{formatMoney(item.priceMinor, currency, restaurant?.locale)}</span>
-                            <button className="min-h-9 text-xs underline" onClick={() => { setStationError(""); setStationItem(item); }}>
-                              {item.prepStation ?? "Assign station"}
-                            </button>
-                            <button className="text-xs font-medium text-[var(--chili)]" onClick={() => toggle(item)}>
-                              {item.isAvailable ? "Mark sold out" : "Available"}
-                            </button>
-                          </div>
-                        </li>
-                      ))}
+                      .map(renderItem)}
                   </ul>
                 </section>
               ))}
@@ -218,42 +233,7 @@ export default function MenuPage() {
                   <ul>
                     {items
                       .filter((item) => !item.categoryId || !categories.some((c) => c.id === item.categoryId))
-                      .map((item) => (
-                        <li key={item.id} className="flex items-start justify-between gap-3 py-3">
-                          <div className="flex gap-3">
-                            {item.imageUrl ? (
-                              // eslint-disable-next-line @next/next/no-img-element
-                              <img
-                                src={item.imageUrl}
-                                alt=""
-                                className="h-12 w-12 rounded-lg object-cover"
-                              />
-                            ) : null}
-                            <div>
-                              <p className={!item.isAvailable ? "line-through opacity-60" : ""}>
-                                {item.name}
-                              </p>
-                              {item.description ? (
-                                <p className="text-xs text-[var(--ink-soft)]">{item.description}</p>
-                              ) : null}
-                              {item.modifiers?.length ? (
-                                <p className="text-xs text-[var(--ink-soft)]">
-                                  {item.modifiers.map((m) => m.name).join(" · ")}
-                                </p>
-                              ) : null}
-                            </div>
-                          </div>
-                          <div className="flex items-center gap-3 text-sm">
-                            <span>{formatMoney(item.priceMinor, currency, restaurant?.locale)}</span>
-                            <button className="min-h-9 text-xs underline" onClick={() => { setStationError(""); setStationItem(item); }}>
-                              {item.prepStation ?? "Assign station"}
-                            </button>
-                            <button className="text-xs font-medium text-[var(--chili)]" onClick={() => toggle(item)}>
-                              {item.isAvailable ? "Mark sold out" : "Available"}
-                            </button>
-                          </div>
-                        </li>
-                      ))}
+                      .map(renderItem)}
                   </ul>
                 </section>
               )}
@@ -276,6 +256,28 @@ export default function MenuPage() {
               <button type="button" disabled={savingStation} className="btn btn-ghost" onClick={() => setStationItem(null)}>Cancel</button></div>
           </form>
         </dialog>}
+        {allergenItem && token && (
+          <AllergenDialog
+            item={allergenItem}
+            token={token}
+            onClose={() => setAllergenItem(null)}
+            onSaved={(updated) => {
+              setItems((current) => current.map((item) => item.id === updated.id ? { ...item, ...updated } : item));
+              setAllergenItem(null);
+            }}
+          />
+        )}
+        {photoItem && token && (
+          <DishPhotoDialog
+            item={photoItem}
+            token={token}
+            onClose={() => setPhotoItem(null)}
+            onSaved={(updated) => {
+              setItems((current) => current.map((item) => item.id === updated.id ? { ...item, ...updated } : item));
+              setPhotoItem((current) => current && { ...current, ...updated });
+            }}
+          />
+        )}
         <aside className="space-y-6">
           {token && <ModifierGroupEditor items={items} token={token} currency={currency} reload={reload} />}
           <form onSubmit={addCategory} className="card p-4">

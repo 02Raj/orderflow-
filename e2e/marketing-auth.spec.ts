@@ -65,8 +65,53 @@ test.describe('Marketing & Signup Flows', () => {
     expect((await health.json()).trialDays).toBe(45);
   });
 
+  test('split-screen playground: guest order lands on the kitchen screen and walks to bump', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (err) => errors.push(err.message));
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') errors.push(msg.text());
+    });
+
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.goto('/demo');
+    await expect(page.getByRole('heading', { name: /Order as a guest/i })).toBeVisible();
+
+    const guest = page.getByRole('region', { name: 'Guest phone' });
+    const kitchen = page.getByRole('region', { name: 'Kitchen screen' });
+    await expect(kitchen.getByText('No open tickets yet')).toBeVisible();
+
+    await guest.getByRole('button', { name: /^Flat White/ }).click();
+    await page.getByRole('dialog').getByText('Oat milk').click();
+    await page.getByRole('dialog').getByRole('button', { name: /Add to order/ }).click();
+    await guest.getByRole('button', { name: 'No nuts' }).click();
+    await guest.getByRole('button', { name: /Place order to kitchen/ }).click();
+
+    const ticket = kitchen.getByRole('article', { name: /Table 4/ });
+    await expect(ticket).toContainText('1× Flat White');
+    await expect(ticket).toContainText('Oat milk');
+    await expect(ticket).toContainText('ALLERGY: No nuts');
+
+    await ticket.getByRole('button', { name: /Accept/ }).click();
+    await ticket.getByRole('button', { name: /Start firing/ }).click();
+    await ticket.getByRole('button', { name: /Mark ready/ }).click();
+    await expect(page.getByText(/Your order · Table 4/)).toContainText('Ready on pass');
+    await ticket.getByRole('button', { name: /Bump/ }).click();
+    await expect(kitchen.getByRole('article')).toHaveCount(0);
+
+    // 86 sync: kitchen marks an item sold out, guest menu shows it instantly
+    await page.getByRole('button', { name: /Test 86'd/ }).click();
+    await expect(guest.getByRole('button', { name: /^Almond Croissant/ })).toBeDisabled();
+
+    // Scenario spawns three tickets
+    await page.getByRole('button', { name: /Morning coffee rush/ }).click();
+    await expect(kitchen.getByRole('article')).toHaveCount(3);
+
+    expect(errors).toEqual([]);
+  });
+
   test('a guest can send a sample order to the demo kitchen in another browser session', async ({ page, browser }) => {
     await page.goto('/demo');
+    await page.getByRole('button', { name: /Scan on real phone/ }).click();
     await page.getByRole('button', { name: 'Open demo kitchen' }).click();
     await expect(page.getByRole('status')).toHaveText('Waiting for a sample order');
     const guestLink = await page.getByRole('link', { name: 'Open guest menu in a new tab' }).getAttribute('href');

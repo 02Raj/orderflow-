@@ -294,3 +294,14 @@ create table if not exists kitchen_screens (
   primary key (restaurant_id, id)
 );
 alter table kitchen_screens enable row level security;
+
+-- Allergen & dietary information (UK FSA / Ireland FSAI 14 allergens).
+-- allergens_confirmed_at separates "declared: none" from "not declared yet".
+alter table menu_items add column if not exists allergens text[] not null default '{}';
+alter table menu_items add column if not exists dietary text[] not null default '{}';
+alter table menu_items add column if not exists allergens_confirmed_at timestamptz;
+-- Snapshot of the dish's declared allergens when ordered (null = not declared at the time).
+alter table order_items add column if not exists allergens_snapshot text[];
+-- Guest allergy request, kept separate from the free-text kitchen note.
+alter table orders add column if not exists allergy_request text[] not null default '{}';
+alter table orders add column if not exists allergy_note text;

@@ -37,7 +37,7 @@ test.describe('Guest QR Order to Live Kitchen Flow', () => {
     }
 
     const note = `E2E-NO-ONION-${Date.now()}`;
-    await guestPage.getByPlaceholder('Allergies or notes for the kitchen').fill(note);
+    await guestPage.getByLabel('Notes for the kitchen').fill(note);
     await guestPage.route('**/api/public/venues/**/orders', async (route) => {
       const response = await route.fetch();
       expect(response.ok()).toBeTruthy();
@@ -91,6 +91,57 @@ test.describe('Guest QR Order to Live Kitchen Flow', () => {
 
     await ticketCard.getByRole('button', { name: 'Served' }).click();
     await expect(page.getByText(new RegExp(`Ticket ${ticketNumber} marked served`, 'i'))).toBeVisible();
+
+    await guestPage.close();
+  });
+
+  test('declared allergens warn the guest and alert the kitchen', async ({ page, browser }) => {
+    test.setTimeout(90_000);
+    const login = await page.request.post('/api/auth/login', {
+      data: { email: 'owner@harbourandrye.demo', password: 'harbour-demo' },
+    });
+    expect(login.ok()).toBeTruthy();
+    const session = await login.json();
+    const headers = { Authorization: `Bearer ${session.token}` };
+    await page.addInitScript(({ token, user }) => {
+      localStorage.setItem('orderflow.token', token);
+      localStorage.setItem('orderflow.user', JSON.stringify(user));
+    }, session);
+
+    const menu = await (await page.request.get('/api/menu', { headers })).json();
+    const squid = menu.items.find((item: { name: string }) => item.name === 'Crispy squid');
+    expect(squid).toBeTruthy();
+    const patched = await page.request.patch(`/api/menu/items/${squid.id}`, {
+      headers, data: { allergens: ['molluscs', 'gluten', 'eggs'], dietary: [] },
+    });
+    expect(patched.ok()).toBeTruthy();
+
+    await page.goto('/app/tables');
+    await page.getByText('Table 1').first().click();
+    const guestHref = await page.locator('a[href*="/m/"]').first().getAttribute('href');
+
+    const guestPage = await browser.newPage();
+    await guestPage.goto(guestHref!);
+    const squidRow = guestPage.getByRole('listitem').filter({ hasText: 'Crispy squid' });
+    await expect(squidRow).toContainText('Contains: Cereals containing gluten, Eggs, Molluscs');
+
+    await guestPage.getByRole('button', { name: /Food allergy/ }).click();
+    await guestPage.getByLabel('Molluscs').check();
+    await guestPage.getByLabel('Allergy details for the kitchen (optional)').fill('Severe');
+    await expect(squidRow).toContainText('Contains your allergy: Molluscs');
+
+    await squidRow.getByRole('button', { name: /Crispy squid/ }).click();
+    const addConfigured = guestPage.getByRole('button', { name: 'Add to ticket' });
+    if (await addConfigured.isVisible().catch(() => false)) await addConfigured.click();
+    await guestPage.getByRole('button', { name: /Send ticket/i }).click();
+    await expect(guestPage.getByText(/Sent · Waiting for kitchen/i)).toBeVisible();
+    const ticketNumber = (await guestPage.locator('h1').textContent())?.trim() ?? '';
+
+    await page.goto('/kitchen');
+    const card = page.locator('article').filter({ hasText: ticketNumber }).filter({ hasText: 'GUEST ALLERGY' }).first();
+    await expect(card).toBeVisible({ timeout: 15_000 });
+    await expect(card.getByRole('alert')).toContainText('GUEST ALLERGY: Molluscs — Severe');
+    await expect(card).toContainText('CONTAINS MOLLUSCS');
 
     await guestPage.close();
   });

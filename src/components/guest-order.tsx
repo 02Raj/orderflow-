@@ -1,6 +1,8 @@
 "use client";
 
 import { ModifierPicker } from "@/components/modifier-picker";
+import { GuestAllergenInfo } from "@/components/allergen-info";
+import { ALLERGENS, allergenLabel } from "@/lib/allergens";
 import { modifierSelectionError } from "@/lib/modifiers";
 
 import { ApiError, api, formatMoney } from "@/lib/api";
@@ -65,6 +67,8 @@ interface PendingAttempt {
   clientRef: string;
   customerName?: string;
   note?: string;
+  allergyRequest?: string[];
+  allergyNote?: string;
   expectedTotalMinor?: number;
   lines: { menuItemId: string; quantity: number; note?: string; modifierIds: string[]; expectedUnitPriceMinor?: number }[];
   cart: CartLine[];
@@ -99,6 +103,9 @@ export default function GuestOrderPage() {
   const [cart, setCart] = useState<CartLine[]>([]);
   const [name, setName] = useState("");
   const [note, setNote] = useState("");
+  const [allergyRequest, setAllergyRequest] = useState<string[]>([]);
+  const [allergyNote, setAllergyNote] = useState("");
+  const [allergyOpen, setAllergyOpen] = useState(false);
   const [placed, setPlaced] = useState<GuestTicket | null>(null);
   const [trackingId, setTrackingId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -204,6 +211,8 @@ export default function GuestOrderPage() {
           setCart(pending.cart);
           setName(pending.customerName ?? "");
           setNote(pending.note ?? "");
+          setAllergyRequest(pending.allergyRequest ?? []);
+          setAllergyNote(pending.allergyNote ?? "");
           return;
         } catch { sessionStorage.removeItem(pendingKey); }
       }
@@ -321,6 +330,8 @@ export default function GuestOrderPage() {
         clientRef: crypto.randomUUID(),
         customerName: name || undefined,
         note: note || undefined,
+        allergyRequest: allergyRequest.length ? allergyRequest : undefined,
+        allergyNote: allergyRequest.length && allergyNote.trim() ? allergyNote.trim() : undefined,
         expectedTotalMinor: totals?.totalMinor,
         lines: cart.map((line) => ({
           menuItemId: line.menuItemId,
@@ -345,6 +356,8 @@ export default function GuestOrderPage() {
             clientRef: request.clientRef,
             customerName: request.customerName,
             note: request.note,
+            allergyRequest: request.allergyRequest,
+            allergyNote: request.allergyNote,
             expectedTotalMinor: request.expectedTotalMinor,
             lines: request.lines,
           },
@@ -518,6 +531,61 @@ export default function GuestOrderPage() {
 
       {!cart.length && cartNotice && <p className="mx-5 mt-4 rounded-xl bg-[#fff4d6] p-3 text-sm" role="status">{cartNotice}</p>}
 
+      <section className="mx-5 mt-4 rounded-xl border border-[var(--rule)] bg-[var(--ticket)] p-3" aria-labelledby="allergy-heading">
+        <button
+          type="button"
+          aria-expanded={allergyOpen}
+          aria-controls="allergy-picker"
+          onClick={() => setAllergyOpen((open) => !open)}
+          className="flex w-full items-center justify-between gap-3 text-left text-sm"
+        >
+          <span>
+            <strong id="allergy-heading" className="block font-semibold">Food allergy?</strong>
+            <span className="text-xs text-[var(--ink-soft)]">
+              {allergyRequest.length
+                ? `Kitchen will be alerted: ${allergyRequest.map(allergenLabel).join(", ")}`
+                : "Tell us and we'll flag dishes that contain it."}
+            </span>
+          </span>
+          <span aria-hidden="true" className="font-semibold text-[var(--chili-dark)]">{allergyOpen ? "−" : "+"}</span>
+        </button>
+        {allergyOpen ? (
+          <div id="allergy-picker" className="mt-3 border-t border-[var(--rule)] pt-3">
+            <fieldset disabled={!!attempt}>
+              <legend className="sr-only">Your allergies</legend>
+              <div className="grid grid-cols-2 gap-1.5">
+                {ALLERGENS.map((allergen) => (
+                  <label key={allergen.key} className="flex min-h-9 items-center gap-2 rounded-lg border border-[var(--rule)] bg-white px-2 text-xs has-[:checked]:border-[var(--chili)] has-[:checked]:bg-[#fbe9e5]">
+                    <input
+                      type="checkbox"
+                      className="accent-[var(--chili)]"
+                      checked={allergyRequest.includes(allergen.key)}
+                      onChange={(e) => setAllergyRequest((current) => e.target.checked
+                        ? [...current, allergen.key]
+                        : current.filter((key) => key !== allergen.key))}
+                    />
+                    {allergen.label}
+                  </label>
+                ))}
+              </div>
+              {allergyRequest.length ? (
+                <input
+                  className="field mt-2"
+                  aria-label="Allergy details for the kitchen (optional)"
+                  placeholder="Allergy details, e.g. severe (optional)"
+                  maxLength={200}
+                  value={allergyNote}
+                  onChange={(e) => setAllergyNote(e.target.value)}
+                />
+              ) : null}
+            </fieldset>
+            <p className="mt-2 text-xs text-[var(--ink-soft)]">
+              Dish information comes from the venue. If your allergy is severe, please also tell a member of staff.
+            </p>
+          </div>
+        ) : null}
+      </section>
+
       {data.menu.categories.map((cat) => {
         const catItems = data.menu.items.filter((i) => i.categoryId === cat.id);
         if (!catItems.length) return null;
@@ -533,6 +601,7 @@ export default function GuestOrderPage() {
                   locale={data.restaurant.locale}
                   taxInclusive={data.restaurant.taxInclusive}
                   disabled={!data.orderingEnabled || !!attempt}
+                  requested={allergyRequest}
                   onAdd={addItem}
                 />
               ))}
@@ -609,7 +678,8 @@ export default function GuestOrderPage() {
             />
             <input
               className="field mt-2"
-              placeholder="Allergies or notes for the kitchen"
+              aria-label="Notes for the kitchen"
+              placeholder={allergyRequest.length ? "Other notes for the kitchen" : "Notes for the kitchen (use Food allergy above for allergies)"}
               maxLength={500}
               value={note}
               disabled={!!attempt}
@@ -770,6 +840,7 @@ function GuestItem({
   locale,
   taxInclusive,
   disabled,
+  requested,
   onAdd,
 }: {
   item: MenuItem;
@@ -777,6 +848,7 @@ function GuestItem({
   locale: string;
   taxInclusive: boolean;
   disabled: boolean;
+  requested: string[];
   onAdd: (item: MenuItem, modifierIds: string[]) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -802,6 +874,7 @@ function GuestItem({
             {item.description ? (
               <span className="mt-1 block text-sm text-[var(--ink-soft)]">{item.description}</span>
             ) : null}
+            <GuestAllergenInfo item={item} requested={requested} />
           </span>
         </span>
         <span className="text-right text-sm">

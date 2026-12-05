@@ -7,6 +7,7 @@ import { isOrderingOpen, RestaurantsService } from '../restaurants/restaurants.s
 import { AuthenticatedUser, FulfillmentType, OrderStatus } from '../common/types';
 import { computeTotals } from '../common/money';
 import { modifierSelectionError } from '../../lib/modifiers';
+import { normalizeAllergens } from '../../lib/allergens';
 import type { ModifierGroup } from '../../lib/types';
 import { tableBillVersion } from '../../lib/table-bill';
 import { resolvePaymentMethods } from '../../lib/payment-methods';
@@ -36,6 +37,8 @@ export interface GuestOrderInput {
   channel?: 'qr' | 'staff';
   expectedTotalMinor?: number;
   guestBillKeyHash?: string;
+  allergyRequest?: unknown;
+  allergyNote?: unknown;
 }
 
 export class OrdersService {
@@ -65,6 +68,11 @@ export class OrdersService {
 
     const fulfillmentType = input.fulfillmentType ?? 'dine_in';
     if (!['dine_in', 'takeaway'].includes(fulfillmentType)) throw new BadRequestException('Select a valid order type');
+    const allergyRequest = input.allergyRequest === undefined ? [] : normalizeAllergens(input.allergyRequest);
+    const allergyNote = typeof input.allergyNote === 'string' ? input.allergyNote.trim() : '';
+    if (!allergyRequest || (input.allergyNote != null && typeof input.allergyNote !== 'string') || allergyNote.length > 200) {
+      throw new BadRequestException('Check the allergy details on your order.');
+    }
     const table = input.tableId
       ? await this.db.one<{ id: string; table_number: number }>(
           'select id, table_number from dining_tables where id = $1 and restaurant_id = $2 and is_active = true',
@@ -115,8 +123,9 @@ export class OrdersService {
         await tx.query(
       `insert into orders (id, restaurant_id, table_id, fulfillment_type, order_number, business_date, channel, status,
                            customer_label, subtotal_minor, tax_minor, total_minor, paid_minor,
-                           note, client_ref, created_at, tax_rate_snapshot_bp, tax_inclusive_snapshot, table_session_id, guest_bill_key_hash)
-       values ($1, $2, $3, $4, $5, $6, $7, 'new', $8, $9, $10, $11, 0, $12, $13, $14, $15, $16, $17, $18)`,
+                           note, client_ref, created_at, tax_rate_snapshot_bp, tax_inclusive_snapshot, table_session_id, guest_bill_key_hash,
+                           allergy_request, allergy_note)
+       values ($1, $2, $3, $4, $5, $6, $7, 'new', $8, $9, $10, $11, 0, $12, $13, $14, $15, $16, $17, $18, $19, $20)`,
       [
         orderId,
         input.restaurantId,
@@ -136,6 +145,8 @@ export class OrdersService {
         restaurant.taxInclusive,
         sessionId,
         sessionId && input.channel !== 'staff' ? input.guestBillKeyHash ?? null : null,
+        allergyRequest,
+        allergyNote || null,
       ],
         );
 
@@ -253,10 +264,12 @@ export class OrdersService {
       is_available: boolean;
       archived_at: string | null;
       prep_station: string | null;
+      allergens: string[] | null;
       groups: ModifierGroup[];
       options: { id: string; name: string; groupId: string | null; price_adjustment_minor: number }[];
     }>(
       `select i.id, i.name, i.price_minor, i.is_available, i.archived_at, i.prep_station,
+         case when i.allergens_confirmed_at is null then null else i.allergens end as allergens,
          coalesce((select json_agg(json_build_object('id', g.id, 'name', g.name, 'minChoices', g.min_choices, 'maxChoices', g.max_choices))
                    from menu_modifier_groups g where g.menu_item_id = i.id), '[]'::json) as groups,
          coalesce((select json_agg(json_build_object('id', m.id, 'name', m.name, 'groupId', m.group_id,
@@ -297,6 +310,7 @@ export class OrdersService {
         quantity,
         note: line.note ?? null,
         prepStation: item.prep_station,
+        allergens: item.allergens,
         modifiers: modifiers.map((option) => {
           const group = item.groups.find((entry) => entry.id === option.groupId);
           return group ? { ...option, name: `${group.name}: ${option.name}` } : option;
@@ -311,14 +325,14 @@ export class OrdersService {
   ) {
     const rows = items.map(({ id, line }) => ({
       id, menu_item_id: line.menuItemId, name: line.name, unit: line.unitPriceMinor,
-      quantity: line.quantity, note: line.note, prep_station: line.prepStation,
+      quantity: line.quantity, note: line.note, prep_station: line.prepStation, allergens: line.allergens,
     }));
     await tx.query(
       `insert into order_items (id, order_id, restaurant_id, menu_item_id, name_snapshot,
-                                unit_price_minor, quantity, line_total_minor, note, status, prep_station)
-       select id, $1, $2, menu_item_id, name, unit, quantity, unit * quantity, note, 'pending', prep_station
+                                unit_price_minor, quantity, line_total_minor, note, status, prep_station, allergens_snapshot)
+       select id, $1, $2, menu_item_id, name, unit, quantity, unit * quantity, note, 'pending', prep_station, allergens
        from jsonb_to_recordset($3::jsonb) as line(
-         id uuid, menu_item_id uuid, name text, unit integer, quantity integer, note text, prep_station text
+         id uuid, menu_item_id uuid, name text, unit integer, quantity integer, note text, prep_station text, allergens text[]
        )`,
       [orderId, restaurantId, JSON.stringify(rows)],
     );
@@ -675,7 +689,7 @@ export class OrdersService {
     const items = await this.db.many<OrderItemRow>(
       `select id, menu_item_id as "menuItemId", name_snapshot as "name",
               unit_price_minor as "unitPriceMinor", quantity, line_total_minor as "lineTotalMinor",
-              note, status, prep_station as "prepStation"
+              note, status, prep_station as "prepStation", allergens_snapshot as "allergens"
        from order_items where order_id = $1 order by created_at`,
       [orderId],
     );
@@ -755,7 +769,8 @@ export class OrdersService {
 
     const items = await this.db.many<OrderItemRow & { orderId: string }>(
       `select id, order_id as "orderId", name_snapshot as name, quantity, note, status,
-              unit_price_minor as "unitPriceMinor", line_total_minor as "lineTotalMinor", prep_station as "prepStation"
+              unit_price_minor as "unitPriceMinor", line_total_minor as "lineTotalMinor", prep_station as "prepStation",
+              allergens_snapshot as "allergens"
        from order_items where order_id = any($1::uuid[])`,
       [orders.map((o) => o.id)],
     );
@@ -859,6 +874,8 @@ interface OrderRow {
   paidMinor: number;
   correctionSummary: string | null;
   note: string | null;
+  allergyRequest: string[];
+  allergyNote: string | null;
   rejectionReason: string | null;
   clientRef: string;
   createdAt: string;
@@ -869,6 +886,7 @@ interface OrderRow {
 
 interface OrderItemRow {
   prepStation: string | null;
+  allergens: string[] | null;
   id: string;
   menuItemId?: string;
   name: string;
@@ -898,6 +916,8 @@ const ORDER_SELECT = `
          o.paid_minor as "paidMinor",
          o.correction_summary as "correctionSummary",
          o.note,
+         o.allergy_request as "allergyRequest",
+         o.allergy_note as "allergyNote",
          o.rejection_reason as "rejectionReason",
          o.client_ref as "clientRef",
          o.created_at as "createdAt",

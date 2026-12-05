@@ -12,6 +12,7 @@ import { DatabaseService } from '../src/server/database/database.service';
 import { dispatch } from '../src/server/dispatch';
 import { Jwt, userFromToken } from '../src/server/jwt';
 import { MenuService } from '../src/server/menu/menu.service';
+import { MemoryImageStorage } from '../src/server/menu/image-storage';
 import { businessDateFor, OrdersService } from '../src/server/orders/orders.service';
 import { ReportsService } from '../src/server/reports/reports.service';
 import { isOrderingOpen, RestaurantsService } from '../src/server/restaurants/restaurants.service';
@@ -1011,5 +1012,150 @@ describe('dodo payments webhook', () => {
       if (originalAppUrl === undefined) delete process.env.APP_PUBLIC_URL;
       else process.env.APP_PUBLIC_URL = originalAppUrl;
     }
+  });
+});
+
+describe('allergens and dietary tags', () => {
+  let dishId: string;
+
+  test('undeclared dishes are distinct from dishes declared allergen-free', async () => {
+    const dish = await menu.createItem(owner, { name: 'Satay skewers', priceMinor: 900 });
+    dishId = dish.id;
+    assert.equal(dish.allergensConfirmed, false);
+    assert.deepEqual(dish.allergens, []);
+
+    const none = await menu.updateItem(owner, dishId, { allergens: [] } as never);
+    assert.equal(none.allergensConfirmed, true);
+
+    const declared = await menu.updateItem(owner, dishId, {
+      allergens: ['sesame', 'peanuts', 'peanuts'], dietary: ['halal'],
+    } as never);
+    assert.deepEqual(declared.allergens, ['peanuts', 'sesame']);
+    assert.deepEqual(declared.dietary, ['halal']);
+    assert.equal(declared.allergensConfirmed, true);
+
+    const withdrawn = await menu.updateItem(owner, dishId, { allergens: null } as never);
+    assert.equal(withdrawn.allergensConfirmed, false);
+    await menu.updateItem(owner, dishId, { allergens: ['peanuts', 'sesame'] } as never);
+  });
+
+  test('unknown allergen or dietary keys are rejected', async () => {
+    await assert.rejects(menu.updateItem(owner, dishId, { allergens: ['coriander'] } as never), /14 listed allergens/);
+    await assert.rejects(menu.updateItem(owner, dishId, { dietary: ['keto'] } as never), /dietary tags/);
+    await assert.rejects(menu.updateItem(owner, dishId, { allergens: 'peanuts' } as never), /14 listed allergens/);
+  });
+
+  test('public menu exposes declarations and allergen changes are audited', async () => {
+    const item = (await menu.getPublicMenu(owner.restaurantId)).items.find((i) => i.id === dishId);
+    assert.deepEqual(item?.allergens, ['peanuts', 'sesame']);
+    const logs = await db.many<{ action: string }>(
+      "select action from audit_logs where restaurant_id = $1 and entity_id = $2 and action = 'menu.item.allergens'",
+      [owner.restaurantId, dishId],
+    );
+    assert.ok(logs.length >= 3);
+  });
+
+  test('orders keep the guest allergy request apart from the dish snapshot', async () => {
+    const order = await orders.createStaffOrder(owner, {
+      restaurantId: owner.restaurantId,
+      fulfillmentType: 'takeaway',
+      customerLabel: 'Allergy test',
+      clientRef: `allergy-${randomUUID()}`,
+      note: 'Extra napkins',
+      allergyRequest: ['peanuts', 'milk'],
+      allergyNote: ' Anaphylactic ',
+      lines: [{ menuItemId: dishId, quantity: 1 }, { menuItemId: fishId, quantity: 1 }],
+    });
+    assert.deepEqual(order.allergyRequest, ['milk', 'peanuts']);
+    assert.equal(order.allergyNote, 'Anaphylactic');
+    assert.equal(order.note, 'Extra napkins');
+    const satay = order.items.find((i) => i.menuItemId === dishId);
+    const fish = order.items.find((i) => i.menuItemId === fishId);
+    assert.deepEqual(satay?.allergens, ['peanuts', 'sesame']);
+    assert.equal(fish?.allergens, null, 'undeclared dishes snapshot as null, not as allergen-free');
+
+    // Later menu edits do not rewrite what the kitchen was told.
+    await menu.updateItem(owner, dishId, { allergens: ['sesame'] } as never);
+    const listed = (await orders.list(owner.restaurantId, { activeOnly: true })).find((o) => o.id === order.id);
+    assert.deepEqual(listed?.items.find((i) => i.name === 'Satay skewers')?.allergens, ['peanuts', 'sesame']);
+    assert.deepEqual(listed?.allergyRequest, ['milk', 'peanuts']);
+  });
+
+  test('invalid allergy requests are rejected', async () => {
+    await assert.rejects(orders.createStaffOrder(owner, {
+      restaurantId: owner.restaurantId, fulfillmentType: 'takeaway', customerLabel: 'X',
+      clientRef: `allergy-${randomUUID()}`, allergyRequest: ['nuts'], lines: [{ menuItemId: dishId, quantity: 1 }],
+    }), /allergy details/);
+    await assert.rejects(orders.createStaffOrder(owner, {
+      restaurantId: owner.restaurantId, fulfillmentType: 'takeaway', customerLabel: 'X',
+      clientRef: `allergy-${randomUUID()}`, allergyNote: 'x'.repeat(201), lines: [{ menuItemId: dishId, quantity: 1 }],
+    }), /allergy details/);
+  });
+});
+
+describe('dish photos', () => {
+  const store = new MemoryImageStorage();
+  const photos = new MenuService(db, audit, store);
+  const jpeg = (size = 2048) => Object.assign(new Uint8Array(size), { 0: 0xff, 1: 0xd8, 2: 0xff });
+  const webp = () => new Uint8Array([...Buffer.from('RIFF'), 0, 0, 0, 0, ...Buffer.from('WEBPVP8 ')]);
+  let dishId: string;
+
+  test('uploads go under the venue folder and replacement removes the old object', async () => {
+    dishId = (await photos.createItem(owner, { name: 'Photo bun', priceMinor: 500 })).id;
+    const first = await photos.setItemImage(owner, dishId, jpeg(), 'image/jpeg');
+    const firstPath = store.pathFromUrl(first.imageUrl!)!;
+    assert.ok(firstPath.startsWith(`${owner.restaurantId}/${dishId}/`) && firstPath.endsWith('.jpg'), firstPath);
+    const second = await photos.setItemImage(owner, dishId, webp(), 'image/webp');
+    assert.ok(second.imageUrl!.endsWith('.webp'));
+    assert.equal(store.objects.has(firstPath), false);
+    assert.equal(store.objects.size, 1);
+  });
+
+  test('rejects wrong types, spoofed signatures and oversized files', async () => {
+    await assert.rejects(photos.setItemImage(owner, dishId, jpeg(), 'image/webp'), /JPEG or WebP/);
+    await assert.rejects(photos.setItemImage(owner, dishId, new TextEncoder().encode('<svg/>'), 'image/jpeg'), /JPEG or WebP/);
+    await assert.rejects(photos.setItemImage(owner, dishId, jpeg(300 * 1024 + 1), 'image/jpeg'), /300 KB/);
+    assert.equal(store.objects.size, 1);
+  });
+
+  test('another venue cannot upload to or clear this dish', async () => {
+    const other = await userFromToken((await auth.signup({
+      email: 'photo-other@venue.test', password: 'photo-other-1', fullName: 'Photo Other',
+      restaurantName: 'Photo Other', countryCode: 'GB',
+    })).token);
+    await assert.rejects(photos.setItemImage(other, dishId, jpeg(), 'image/jpeg'), /not found/);
+    await assert.rejects(photos.removeItemImage(other, dishId), /not found/);
+    assert.equal(store.objects.size, 1);
+  });
+
+  test('a failed upload keeps the current photo and foreign URLs are never deleted', async () => {
+    const before = (await photos.getMenu(owner.restaurantId)).items.find((i) => i.id === dishId)!.imageUrl;
+    store.failNextPut = true;
+    await assert.rejects(photos.setItemImage(owner, dishId, jpeg(), 'image/jpeg'), /upload failed/);
+    assert.equal((await photos.getMenu(owner.restaurantId)).items.find((i) => i.id === dishId)!.imageUrl, before);
+
+    const foreign = store.publicUrl(`${randomUUID()}/${randomUUID()}/${randomUUID()}.jpg`);
+    store.objects.set(store.pathFromUrl(foreign)!, { bytes: jpeg(), contentType: 'image/jpeg' });
+    await photos.updateItem(owner, dishId, { imageUrl: foreign });
+    const cleared = await photos.removeItemImage(owner, dishId);
+    assert.equal(cleared.imageUrl, null);
+    assert.equal(store.objects.has(store.pathFromUrl(foreign)!), true);
+  });
+
+  test('upload route needs a manager, caps the body and reports missing storage', async (t) => {
+    const processState = globalThis as typeof globalThis & { orderflowDb?: DatabaseService };
+    const previousDb = processState.orderflowDb;
+    processState.orderflowDb = db;
+    t.after(() => { processState.orderflowDb = previousDb; });
+    const send = (body: Uint8Array) => {
+      const req = new NextRequest(`http://localhost/api/menu/items/${dishId}/image`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'image/jpeg' },
+        body: body as BodyInit,
+      });
+      return dispatch(req, req.nextUrl.pathname.slice(5).split('/'));
+    };
+    assert.equal((await send(jpeg(300 * 1024 + 10))).status, 413);
+    assert.equal((await send(jpeg())).status, 503);
   });
 });

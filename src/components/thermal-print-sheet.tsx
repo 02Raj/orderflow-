@@ -1,11 +1,12 @@
 "use client";
 
+import { TicketAllergyAlert, TicketLineAllergens } from "@/components/allergen-info";
 import { formatMoney } from "@/lib/api";
 import type { Order, Restaurant } from "@/lib/types";
 import { useEffect } from "react";
 
 export type PrintKind = "kot" | "bill";
-export type PrintableTicket = Pick<Order, "orderNumber" | "fulfillmentType" | "customerLabel" | "tableNumber" | "tableLabel" | "createdAt" | "items" | "note" | "subtotalMinor" | "taxMinor" | "totalMinor" | "paidMinor"> & { settled?: boolean };
+export type PrintableTicket = Pick<Order, "orderNumber" | "fulfillmentType" | "customerLabel" | "tableNumber" | "tableLabel" | "createdAt" | "items" | "note" | "allergyRequest" | "allergyNote" | "subtotalMinor" | "taxMinor" | "totalMinor" | "paidMinor"> & { settled?: boolean };
 
 export function ThermalPrintSheet({
   order,
@@ -48,6 +49,7 @@ export function ThermalPrintSheet({
       <p className="thermal-large">{billReference ?? `#${order.orderNumber}`} · {destination}</p>
       <p>{new Date(order.createdAt).toLocaleString(restaurant?.locale, { timeZone: restaurant?.timezone })}</p>
       {!billReference && <p>Customer: {order.customerLabel || "Guest"}</p>}
+      {kind === "kot" ? <TicketAllergyAlert print requested={order.allergyRequest} note={order.allergyNote} /> : null}
       <div className="thermal-rule" />
       {order.items.map((item) => (
         <div className="thermal-item" key={item.id}>
@@ -55,6 +57,7 @@ export function ThermalPrintSheet({
             <strong>{item.quantity} × {item.name}</strong>
             {item.modifiers?.map((modifier) => <p key={modifier.name}>+ {modifier.name}</p>)}
             {item.note ? <p>NOTE: {item.note}</p> : null}
+            {kind === "kot" ? <TicketLineAllergens print declared={item.allergens} requested={order.allergyRequest} /> : null}
           </div>
           {kind === "bill" ? <span>{money(item.lineTotalMinor ?? 0)}</span> : null}
         </div>

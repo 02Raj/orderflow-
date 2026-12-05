@@ -62,6 +62,7 @@ export class SeedService {
             name: 'Whipped feta, chilli honey',
             price: 850,
             description: 'Warm flatbread, toasted seeds',
+            allergens: ['gluten', 'milk', 'sesame'], dietary: ['vegetarian'],
             mods: [
               { name: 'Extra honey', adj: 100 },
               { name: 'Gluten-free bread', adj: 150 },
@@ -71,6 +72,7 @@ export class SeedService {
             name: 'Crispy squid',
             price: 950,
             description: 'Lemon, smoked paprika aioli',
+            allergens: ['eggs', 'gluten', 'molluscs'],
             mods: [{ name: 'No aioli', adj: 0 }],
           },
         ],
@@ -82,6 +84,7 @@ export class SeedService {
             name: 'Harbour fish pie',
             price: 1650,
             description: 'Cod, smoked haddock, cheddar mash',
+            allergens: ['fish', 'milk'],
             mods: [
               { name: 'Extra greens', adj: 250 },
               { name: 'No cheese crust', adj: 0 },
@@ -91,6 +94,7 @@ export class SeedService {
             name: 'Rye-crusted chicken',
             price: 1750,
             description: 'Charred hispi, mustard cream',
+            allergens: ['gluten', 'milk', 'mustard'],
             mods: [{ name: 'Extra sauce', adj: 150 }],
           },
           {
@@ -108,6 +112,7 @@ export class SeedService {
             name: 'Sticky toffee, sea salt',
             price: 750,
             description: 'Clotted cream',
+            allergens: ['eggs', 'gluten', 'milk'], dietary: ['vegetarian'],
             mods: [{ name: 'Extra cream', adj: 100 }],
           },
         ],
@@ -115,8 +120,8 @@ export class SeedService {
       {
         name: 'Drinks',
         items: [
-          { name: 'House lemonade', price: 350, description: 'Mint, soda', mods: [] },
-          { name: 'Flat white', price: 350, description: 'Double shot', mods: [{ name: 'Oat milk', adj: 40 }] },
+          { name: 'House lemonade', price: 350, description: 'Mint, soda', allergens: [], dietary: ['vegan'], mods: [] },
+          { name: 'Flat white', price: 350, description: 'Double shot', allergens: ['milk'], dietary: ['vegetarian'], mods: [{ name: 'Oat milk', adj: 40 }] },
         ],
       },
     ];
@@ -132,9 +137,11 @@ export class SeedService {
       for (const item of cat.items) {
         const itemId = randomUUID();
         await this.db.query(
-          `insert into menu_items (id, restaurant_id, category_id, name, description, price_minor, sort_order)
-           values ($1, $2, $3, $4, $5, $6, $7)`,
-          [itemId, restaurantId, categoryId, item.name, item.description, item.price, itemSort++],
+          `insert into menu_items (id, restaurant_id, category_id, name, description, price_minor, sort_order,
+                                   allergens, dietary, allergens_confirmed_at)
+           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+          [itemId, restaurantId, categoryId, item.name, item.description, item.price, itemSort++,
+            item.allergens ?? [], item.dietary ?? [], item.allergens ? new Date().toISOString() : null],
         );
         for (const mod of item.mods) {
           await this.db.query(
@@ -151,6 +158,8 @@ export class SeedService {
 }
 
 interface ItemSeed {
+  allergens?: string[];
+  dietary?: string[];
   name: string;
   price: number;
   description: string;

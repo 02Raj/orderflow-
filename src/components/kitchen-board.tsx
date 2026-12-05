@@ -1,6 +1,7 @@
 "use client";
 
 import { ThermalPrintSheet } from "@/components/thermal-print-sheet";
+import { TicketAllergyAlert, TicketLineAllergens } from "@/components/allergen-info";
 import { api, formatElapsed } from "@/lib/api";
 import { DEFAULT_KITCHEN_TARGETS, readKitchenTargets, type KitchenTargets } from "@/lib/kitchen-targets";
 import { playNewOrderSound, playReadyBellSound, playUrgentAlertSound } from "@/lib/kitchen-sound";
@@ -319,6 +320,7 @@ export function KitchenBoard() {
                     {formatElapsed(elapsed)}
                   </span>
                 </div>
+                <TicketAllergyAlert requested={order.allergyRequest} note={order.allergyNote} />
                 <ul className="mt-4 space-y-2 text-sm">
                   {order.items.filter((item) => atStation(item, station)).map((item) => (
                     <li key={item.id} className="flex items-start justify-between gap-2">
@@ -335,6 +337,7 @@ export function KitchenBoard() {
                         {item.note ? (
                           <div className="pl-4 italic text-[var(--ink-soft)]">{item.note}</div>
                         ) : null}
+                        <TicketLineAllergens declared={item.allergens} requested={order.allergyRequest} />
                       </div>
                       {ITEM_NEXT[item.status ?? "pending"] ? (
                         <button

@@ -6,6 +6,7 @@ import { SeedService } from './database/seed.service';
 import { Jwt } from './jwt';
 import { DEMO_ENABLED } from '../lib/demo';
 import { MenuService } from './menu/menu.service';
+import { imageStorageFromEnv } from './menu/image-storage';
 import { OrdersService } from './orders/orders.service';
 import { ReportsService } from './reports/reports.service';
 import { RestaurantsService } from './restaurants/restaurants.service';
@@ -57,7 +58,7 @@ export async function getServices(): Promise<Services> {
   const jwt = new Jwt();
   const auth = new AuthService(db, jwt, audit);
   const restaurants = new RestaurantsService(db, audit);
-  const menu = new MenuService(db, audit);
+  const menu = new MenuService(db, audit, imageStorageFromEnv());
   const tables = new TablesService(db, audit);
   const orders = new OrdersService(db, audit, restaurants);
   const reports = new ReportsService(db, restaurants);
