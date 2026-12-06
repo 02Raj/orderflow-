@@ -2,13 +2,17 @@
 
 import { ModifierPicker } from "@/components/modifier-picker";
 import { GuestAllergenInfo } from "@/components/allergen-info";
+import { GuestAssist } from "@/components/guest-assist";
+import { GuestReview } from "@/components/guest-review";
+import { TipPicker } from "@/components/tip-picker";
 import { ALLERGENS, allergenLabel } from "@/lib/allergens";
 import { modifierSelectionError } from "@/lib/modifiers";
 
 import { ApiError, api, formatMoney } from "@/lib/api";
-import { computeTotals, taxGuestHint } from "@/lib/tax";
+import { computeBill, itemTaxRateBp, taxGuestHint, venueTaxProfile } from "@/lib/tax";
 import { MenuCategory, MenuItem, Order } from "@/lib/types";
 type GuestTicket = Pick<Order, "id" | "orderNumber" | "status" | "rejectionReason">;
+import { useNow } from "@/lib/use-order-stream";
 import { useParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 
@@ -20,6 +24,14 @@ interface VenuePayload {
     taxLabel: string;
     taxInclusive: boolean;
     taxRateBp: number;
+    takeawayTaxRateBp?: number | null;
+    serviceChargeBp?: number;
+    serviceChargeLabel?: string | null;
+    municipalityFeeBp?: number;
+    feesTaxable?: boolean;
+    tipsEnabled?: boolean;
+    paymentLinkUrl?: string | null;
+    googleReviewUrl?: string | null;
     pickupEstimateMinutes?: number | null;
   };
   table: { id: string; number: number; label: string | null } | null;
@@ -69,6 +81,9 @@ interface PendingAttempt {
   note?: string;
   allergyRequest?: string[];
   allergyNote?: string;
+  tipMinor?: number;
+  pickupPhone?: string;
+  scheduledFor?: string;
   expectedTotalMinor?: number;
   lines: { menuItemId: string; quantity: number; note?: string; modifierIds: string[]; expectedUnitPriceMinor?: number }[];
   cart: CartLine[];
@@ -106,6 +121,16 @@ export default function GuestOrderPage() {
   const [allergyRequest, setAllergyRequest] = useState<string[]>([]);
   const [allergyNote, setAllergyNote] = useState("");
   const [allergyOpen, setAllergyOpen] = useState(false);
+  const [tip, setTip] = useState(0);
+  const [pickupPhone, setPickupPhone] = useState("");
+  const [pickupAt, setPickupAt] = useState("");
+  const minuteNow = useNow(60_000);
+  const pickupSlots = useMemo(() => {
+    const lead = (data?.restaurant.pickupEstimateMinutes ?? 15) * 60_000;
+    const step = 15 * 60_000;
+    const first = Math.ceil((minuteNow + lead) / step) * step;
+    return Array.from({ length: 12 }, (_, index) => new Date(first + index * step).toISOString());
+  }, [minuteNow, data?.restaurant.pickupEstimateMinutes]);
   const [placed, setPlaced] = useState<GuestTicket | null>(null);
   const [trackingId, setTrackingId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -213,6 +238,9 @@ export default function GuestOrderPage() {
           setNote(pending.note ?? "");
           setAllergyRequest(pending.allergyRequest ?? []);
           setAllergyNote(pending.allergyNote ?? "");
+          setTip(pending.tipMinor ?? 0);
+          setPickupPhone(pending.pickupPhone ?? "");
+          setPickupAt(pending.scheduledFor ?? "");
           return;
         } catch { sessionStorage.removeItem(pendingKey); }
       }
@@ -265,17 +293,21 @@ export default function GuestOrderPage() {
     }
   }
 
-  const lineGross = useMemo(
-    () => cart.reduce((sum, line) => sum + line.unitPriceMinor * line.quantity, 0),
-    [cart],
-  );
   const totals = useMemo(() => {
     if (!data) return null;
-    return computeTotals(lineGross, {
-      taxRateBp: data.restaurant.taxRateBp,
-      taxInclusive: data.restaurant.taxInclusive,
-    });
-  }, [data, lineGross]);
+    const items = new Map(data.menu.items.map((item) => [item.id, item]));
+    return computeBill(
+      cart.map((line) => ({
+        grossMinor: line.unitPriceMinor * line.quantity,
+        taxRateBp: itemTaxRateBp(items.get(line.menuItemId) ?? {}, data.restaurant, pickup),
+      })),
+      venueTaxProfile(data.restaurant, pickup),
+    );
+  }, [data, cart, pickup]);
+
+  // Upsell suggestions: flagged dishes not already in the cart that need no option choices.
+  const upsells = (data?.menu.items ?? []).filter((item) => item.isUpsell && !cart.some((line) => line.menuItemId === item.id) &&
+    !modifierSelectionError(item.modifierGroups ?? [], item.modifiers, [])).slice(0, 6);
 
   function addItem(item: MenuItem, modifierIds: string[]) {
     if (attempt) return;
@@ -332,6 +364,9 @@ export default function GuestOrderPage() {
         note: note || undefined,
         allergyRequest: allergyRequest.length ? allergyRequest : undefined,
         allergyNote: allergyRequest.length && allergyNote.trim() ? allergyNote.trim() : undefined,
+        tipMinor: tip || undefined,
+        pickupPhone: pickup && pickupPhone.trim() ? pickupPhone.trim() : undefined,
+        scheduledFor: pickup && pickupAt ? pickupAt : undefined,
         expectedTotalMinor: totals?.totalMinor,
         lines: cart.map((line) => ({
           menuItemId: line.menuItemId,
@@ -358,6 +393,9 @@ export default function GuestOrderPage() {
             note: request.note,
             allergyRequest: request.allergyRequest,
             allergyNote: request.allergyNote,
+            tipMinor: request.tipMinor,
+            pickupPhone: request.pickupPhone,
+            scheduledFor: request.scheduledFor,
             expectedTotalMinor: request.expectedTotalMinor,
             lines: request.lines,
           },
@@ -467,7 +505,12 @@ export default function GuestOrderPage() {
               View table bill
             </button>
           )}
+          {pickup && data.restaurant.paymentLinkUrl && placed.status !== "cancelled" && (
+            <a className="btn btn-ink" href={data.restaurant.paymentLinkUrl} target="_blank" rel="noopener noreferrer">Pay online</a>
+          )}
         </div>
+        {!pickup && placed.status !== "served" ? <GuestAssist path={menuPath} /> : null}
+        {placed.status === "served" ? <GuestReview path={`${menuPath}/orders/${placed.id}`} reviewUrl={data.restaurant.googleReviewUrl} /> : null}
         <GuestTableBillModal
           open={showBill}
           bill={tableBill}
@@ -490,6 +533,7 @@ export default function GuestOrderPage() {
         </p>
         <h1 className="display mt-2 text-3xl">{data.restaurant.name}</h1>
         <p className="mt-2 text-sm text-[var(--ink-soft)]">Tap a dish to add it. No account needed.</p>
+        {!pickup ? <GuestAssist path={menuPath} compact /> : null}
         {pickup && data.orderingEnabled && data.restaurant.pickupEstimateMinutes && (
           <p className="mt-2 text-sm text-[var(--ink-soft)]">Estimated prep after acceptance is about {data.restaurant.pickupEstimateMinutes} min.</p>
         )}
@@ -636,7 +680,20 @@ export default function GuestOrderPage() {
                 </span>
               </div>
             ))}
-            {totals && data.restaurant.taxRateBp > 0 ? (
+            {upsells.length && !attempt ? (
+              <div className="mt-3">
+                <p className="text-sm font-semibold">Add a side or drink?</p>
+                <div className="mt-1.5 flex gap-2 overflow-x-auto pb-1">
+                  {upsells.map((item) => (
+                    <button key={item.id} type="button" onClick={() => addItem(item, [])}
+                      className="min-h-10 shrink-0 rounded-full border border-[var(--rule)] bg-white px-3 text-sm">
+                      + {item.name} · {formatMoney(item.priceMinor, data.restaurant.currency, data.restaurant.locale)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+            {totals && (data.restaurant.taxRateBp > 0 || totals.serviceChargeMinor > 0 || totals.municipalityFeeMinor > 0) ? (
               <div className="mt-3 space-y-1 border-t border-[var(--rule)] pt-2 text-sm">
                 <div className="flex justify-between text-[var(--ink-soft)]">
                   <span>{data.restaurant.taxInclusive ? "Net" : "Subtotal"}</span>
@@ -648,6 +705,18 @@ export default function GuestOrderPage() {
                     )}
                   </span>
                 </div>
+                {totals.serviceChargeMinor > 0 ? (
+                  <div className="flex justify-between text-[var(--ink-soft)]">
+                    <span>{data.restaurant.serviceChargeLabel || "Service charge"}</span>
+                    <span>{formatMoney(totals.serviceChargeMinor, data.restaurant.currency, data.restaurant.locale)}</span>
+                  </div>
+                ) : null}
+                {totals.municipalityFeeMinor > 0 ? (
+                  <div className="flex justify-between text-[var(--ink-soft)]">
+                    <span>Municipality fee</span>
+                    <span>{formatMoney(totals.municipalityFeeMinor, data.restaurant.currency, data.restaurant.locale)}</span>
+                  </div>
+                ) : null}
                 <div className="flex justify-between text-[var(--ink-soft)]">
                   <span>{data.restaurant.taxLabel}</span>
                   <span>
@@ -655,7 +724,7 @@ export default function GuestOrderPage() {
                   </span>
                 </div>
                 <div className="flex justify-between font-semibold">
-                  <span>{data.restaurant.taxInclusive ? "Total" : pickup ? "Due at pickup" : "Due at table"}</span>
+                  <span>{data.restaurant.taxInclusive && totals.totalMinor === totals.subtotalMinor + totals.taxMinor ? "Total" : pickup ? "Due at pickup" : "Due at table"}</span>
                   <span>
                     {formatMoney(
                       totals.totalMinor,
@@ -676,6 +745,21 @@ export default function GuestOrderPage() {
               disabled={!!attempt}
               onChange={(e) => setName(e.target.value)}
             />
+            {pickup ? <div className="mt-2 grid grid-cols-2 gap-2">
+              <input className="field" type="tel" inputMode="tel" autoComplete="tel" maxLength={25}
+                aria-label="Phone (optional)" placeholder="Phone (optional)" value={pickupPhone} disabled={!!attempt}
+                onChange={(e) => setPickupPhone(e.target.value)} />
+              <select className="field" aria-label="Pickup time" value={pickupAt} disabled={!!attempt} onChange={(e) => setPickupAt(e.target.value)}>
+                <option value="">Pickup ASAP</option>
+                {pickupSlots.map((slot) => <option key={slot} value={slot}>
+                  {new Date(slot).toLocaleTimeString(data.restaurant.locale, { hour: "numeric", minute: "2-digit" })}
+                </option>)}
+              </select>
+            </div> : null}
+            {data.restaurant.tipsEnabled && totals ? <div className="mt-3">
+              <TipPicker baseMinor={totals.subtotalMinor} value={tip} disabled={!!attempt} onChange={setTip}
+                money={(minor) => formatMoney(minor, data.restaurant.currency, data.restaurant.locale)} />
+            </div> : null}
             <input
               className="field mt-2"
               aria-label="Notes for the kitchen"
@@ -694,7 +778,7 @@ export default function GuestOrderPage() {
               {busy
                 ? "Sending…"
                 : reviewRequired ? "Refresh cart" : `${attempt ? "Retry same ticket" : pickup ? "Place pickup order" : "Send ticket"} · ${formatMoney(
-                    totals?.totalMinor ?? lineGross,
+                    (totals?.totalMinor ?? 0) + tip,
                     data.restaurant.currency,
                     data.restaurant.locale,
                   )}`}

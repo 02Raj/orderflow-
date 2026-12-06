@@ -60,8 +60,8 @@ describe('site identity', () => {
     assert.equal(SITE_DOMAIN, 'ordernflow.com');
     assert.equal(SITE_URL, 'https://ordernflow.com');
     assert.equal(MAIL.hello, 'hello@ordernflow.com');
-    assert.equal(MAIL.privacy, 'privacy@ordernflow.com');
-    assert.equal(MAIL.security, 'security@ordernflow.com');
+    assert.equal(MAIL.privacy, 'hello@ordernflow.com');
+    assert.equal(MAIL.security, 'hello@ordernflow.com');
   });
 
   test('paid checkout stays off until a gateway is wired', () => {
@@ -1157,5 +1157,256 @@ describe('dish photos', () => {
     };
     assert.equal((await send(jpeg(300 * 1024 + 10))).status, 413);
     assert.equal((await send(jpeg())).status, 503);
+  });
+});
+
+describe('service charge, fees and mixed tax rates', () => {
+  test('orders snapshot fees and corrections reprice them; takeaway skips service charge', async () => {
+    const before = await restaurants.findById(owner.restaurantId);
+    await restaurants.update(owner, {
+      taxRateBp: 500, taxInclusive: false, serviceChargeBp: 1000, municipalityFeeBp: 700, feesTaxable: true, takeawayTaxRateBp: 0,
+    });
+    try {
+      const dish = await menu.createItem(owner, { name: 'Fee test plate', priceMinor: 10000 });
+      const salad = await menu.createItem(owner, { name: 'Fee test salad', priceMinor: 1000 });
+      await menu.updateItem(owner, salad.id, { taxCategory: 'reduced' });
+      const dine = await orders.createStaffOrder(owner, {
+        restaurantId: owner.restaurantId, tableId, clientRef: 'fee-dine', lines: [{ menuItemId: dish.id, quantity: 1 }],
+      });
+      assert.equal(dine.serviceChargeMinor, 1000);
+      assert.equal(dine.municipalityFeeMinor, 700);
+      assert.equal(dine.taxMinor, 585);
+      assert.equal(dine.totalMinor, 12285);
+
+      const lineId = dine.items[0].id;
+      const corrected = await orders.correctItem(owner, dine.id, lineId, { quantity: 2, expectedQuantity: 1, reason: 'Second plate' });
+      assert.equal(corrected.serviceChargeMinor, 2000);
+      assert.equal(corrected.totalMinor, 24570);
+
+      const takeaway = await orders.createStaffOrder(owner, {
+        restaurantId: owner.restaurantId, fulfillmentType: 'takeaway', customerLabel: 'Fee', clientRef: 'fee-takeaway',
+        lines: [{ menuItemId: salad.id, quantity: 1 }],
+      });
+      // Reduced item on takeaway: 0% tax; no service charge; municipality fee 70 taxed at 5% = 4.
+      assert.equal(takeaway.serviceChargeMinor, 0);
+      assert.equal(takeaway.municipalityFeeMinor, 70);
+      assert.equal(takeaway.taxMinor, 4);
+      assert.equal(takeaway.totalMinor, 1074);
+      await assert.rejects(restaurants.update(owner, { serviceChargeBp: 9000 }), /0% and 30%/);
+    } finally {
+      await restaurants.update(owner, {
+        taxRateBp: before.taxRateBp, taxInclusive: before.taxInclusive, serviceChargeBp: 0, municipalityFeeBp: 0,
+        feesTaxable: false, takeawayTaxRateBp: null,
+      });
+    }
+  });
+});
+
+describe('tips, discounts, split bills and table moves', () => {
+  let actor: AuthenticatedUser;
+  let restaurantId: string;
+  let tableA: string;
+  let tableB: string;
+  let coffee: string;
+  let cake: string;
+  const serve = async (id: string) => {
+    await orders.setStatus(actor, id, 'accepted');
+    const preparing = await orders.setStatus(actor, id, 'preparing');
+    await orders.setStatus(actor, id, 'ready', undefined, true, new Date(preparing.updatedAt).toISOString());
+    await orders.setStatus(actor, id, 'served');
+  };
+  const openBill = async (sessionId: string) => orders.list(restaurantId, { tableSessionId: sessionId });
+
+  before(async () => {
+    const signup = await auth.signup({
+      email: 'split-owner@venue.test', password: 'split-owner-1', fullName: 'Split Owner', restaurantName: 'Split Cafe', countryCode: 'GB',
+    });
+    actor = await userFromToken(signup.token);
+    restaurantId = actor.restaurantId;
+    [{ id: tableA }, { id: tableB }] = await tables.list(restaurantId);
+    coffee = (await menu.createItem(actor, { name: 'Coffee', priceMinor: 300 })).id;
+    cake = (await menu.createItem(actor, { name: 'Cake', priceMinor: 600 })).id;
+  });
+
+  test('a discount lowers VAT and survives a later correction; comps are audited', async () => {
+    const order = await orders.createStaffOrder(actor, {
+      restaurantId, fulfillmentType: 'takeaway', customerLabel: 'Disc', clientRef: 'disc-1',
+      lines: [{ menuItemId: coffee, quantity: 1 }, { menuItemId: cake, quantity: 1 }],
+    });
+    assert.equal(order.totalMinor, 900);
+    const discounted = await orders.setDiscount(actor, order.id, { amountMinor: 300, reason: 'Regular' });
+    assert.equal(discounted.totalMinor, 600);
+    assert.equal(discounted.taxMinor, 100);
+    assert.equal(discounted.discountReason, 'Regular');
+    const corrected = await orders.correctItem(actor, order.id, discounted.items.find((i) => i.name === 'Coffee')!.id,
+      { quantity: 2, expectedQuantity: 1, reason: 'Another' });
+    assert.equal(corrected.totalMinor, 900);
+    await assert.rejects(orders.setDiscount(actor, order.id, { amountMinor: 100 }), /reason/);
+    await assert.rejects(orders.setDiscount(actor, order.id, { amountMinor: 5000, reason: 'Too much' }), /more than/);
+    const comped = await orders.setDiscount(actor, order.id, { percentBp: 10_000, reason: 'Complaint' });
+    assert.equal(comped.totalMinor, 0);
+    const log = await db.one<{ count: number }>("select count(*)::int as count from audit_logs where entity_id = $1 and action = 'order.comped'", [order.id]);
+    assert.equal(log?.count, 1);
+  });
+
+  test('pickup phone and time are validated and stored', async () => {
+    const at = new Date(Date.now() + 3_600_000).toISOString();
+    const order = await orders.createGuestOrder({
+      restaurantId, fulfillmentType: 'takeaway', customerLabel: 'Pat', clientRef: 'pickup-slot', pickupPhone: '+44 7700 900123',
+      scheduledFor: at, lines: [{ menuItemId: coffee, quantity: 1 }], channel: 'staff',
+    });
+    assert.equal(order.pickupPhone, '+44 7700 900123');
+    assert.equal(new Date(order.scheduledFor!).toISOString(), at);
+    await assert.rejects(orders.createGuestOrder({
+      restaurantId, fulfillmentType: 'takeaway', customerLabel: 'Pat', clientRef: 'pickup-bad', pickupPhone: 'call me',
+      lines: [{ menuItemId: coffee, quantity: 1 }], channel: 'staff',
+    }), /phone/);
+    await assert.rejects(orders.createGuestOrder({
+      restaurantId, tableId: tableA, clientRef: 'tip-too-big', tipMinor: 5000, lines: [{ menuItemId: coffee, quantity: 1 }], channel: 'staff',
+    }), /tip/);
+  });
+
+  test('split by item, then equally, with tips; table closes at zero balance', async () => {
+    const first = await orders.createStaffOrder(actor, {
+      restaurantId, tableId: tableA, clientRef: 'split-1', lines: [{ menuItemId: coffee, quantity: 1 }, { menuItemId: cake, quantity: 1 }],
+    });
+    const second = await orders.createStaffOrder(actor, {
+      restaurantId, tableId: tableA, clientRef: 'split-2', lines: [{ menuItemId: cake, quantity: 1 }],
+    });
+    const sessionId = first.tableSessionId!;
+    await orders.requestAssistance(restaurantId, tableA, 'bill');
+    assert.equal((await tables.list(restaurantId)).find((t) => t.id === tableA)?.assistanceKind, 'bill');
+
+    const cakeLine = first.items.find((i) => i.name === 'Cake')!.id;
+    const byItem = await orders.payTableBill(actor, sessionId, {
+      version: tableBillVersion(await openBill(sessionId)), method: 'card_terminal', itemIds: [cakeLine], tipMinor: 60,
+    });
+    assert.deepEqual(byItem, { paidMinor: 600, balanceMinor: 900, closed: false });
+    await assert.rejects(orders.payTableBill(actor, sessionId, {
+      version: tableBillVersion(await openBill(sessionId)), method: 'card_terminal', itemIds: [cakeLine],
+    }), /already paid/);
+    await assert.rejects(orders.payTableBill(actor, sessionId, { version: 'stale', method: 'cash', amountMinor: 100 }), /changed/);
+
+    const half = await orders.payTableBill(actor, sessionId, { version: tableBillVersion(await openBill(sessionId)), method: 'cash', amountMinor: 450 });
+    assert.equal(half.balanceMinor, 450);
+    await serve(first.id);
+    await serve(second.id);
+    const rest = await orders.payTableBill(actor, sessionId, { version: tableBillVersion(await openBill(sessionId)), method: 'cash', amountMinor: 450 });
+    assert.deepEqual(rest, { paidMinor: 450, balanceMinor: 0, closed: true });
+    assert.equal((await tables.list(restaurantId)).find((t) => t.id === tableA)?.assistanceKind, null);
+    const tips = await db.one<{ tips: number }>(
+      'select coalesce(sum(tip_minor), 0)::int as tips from payments where order_id = any($1::uuid[])', [[first.id, second.id]],
+    );
+    assert.equal(tips?.tips, 60);
+  });
+
+  test('an open bill moves to a free table; a busy table is refused; tips reverse with payments', async () => {
+    const order = await orders.createStaffOrder(actor, {
+      restaurantId, tableId: tableA, clientRef: 'move-1', lines: [{ menuItemId: coffee, quantity: 1 }],
+    });
+    const moved = await orders.moveTableBill(actor, order.tableSessionId!, tableB);
+    assert.equal(moved.tableId, tableB);
+    const after = await orders.findById(restaurantId, order.id);
+    assert.equal(after.tableId, tableB);
+    const number = (await tables.list(restaurantId)).find((t) => t.id === tableB)!.tableNumber;
+    assert.equal(after.customerLabel, `Table ${number}`);
+    const blocker = await orders.createStaffOrder(actor, {
+      restaurantId, tableId: tableA, clientRef: 'move-2', lines: [{ menuItemId: coffee, quantity: 1 }],
+    });
+    await assert.rejects(orders.moveTableBill(actor, blocker.tableSessionId!, tableB), /already has an open bill/);
+
+    await orders.setStatus(actor, order.id, 'accepted');
+    const paid = await orders.recordPayment(actor, order.id, 'card_terminal', 300, 45);
+    await orders.reversePayment(actor, order.id, 'Wrong card', new Date(paid.updatedAt).toISOString());
+    const tips = await db.one<{ tips: number }>('select sum(tip_minor)::int as tips from payments where order_id = $1', [order.id]);
+    assert.equal(tips?.tips, 0);
+  });
+});
+
+describe('staff PIN switch, table status and Z-report', () => {
+  let actor: AuthenticatedUser;
+  let cook: { id: string };
+
+  before(async () => {
+    const signup = await auth.signup({
+      email: 'pin-owner@venue.test', password: 'pin-owner-1', fullName: 'Pin Owner', restaurantName: 'Pin Cafe', countryCode: 'GB',
+    });
+    actor = await userFromToken(signup.token);
+    cook = await auth.createStaff(actor, { email: 'pin-cook@venue.test', password: 'pin-cook-1', fullName: 'Cook', role: 'kitchen' });
+  });
+
+  test('PINs are unique per venue, switch the session and respect role limits', async () => {
+    await auth.setStaffPin(actor, cook.id, '4321');
+    await assert.rejects(auth.setStaffPin(actor, actor.id, '4321'), /already used/);
+    await assert.rejects(auth.setStaffPin(actor, cook.id, '12a4'), /4-digit/);
+    const switched = await auth.switchByPin(actor, '4321');
+    assert.equal(switched.user.id, cook.id);
+    assert.equal((await userFromToken(switched.token)).role, 'kitchen');
+    await assert.rejects(auth.switchByPin(actor, '0000'), /not recognised/);
+    // Another venue cannot use this venue's PIN.
+    await assert.rejects(auth.switchByPin(owner, '4321'), /not recognised/);
+    const staffRows = await auth.listStaff(actor.restaurantId) as { id: string; hasPin: boolean }[];
+    assert.equal(staffRows.find((row) => row.id === cook.id)?.hasPin, true);
+    await auth.setStaffActive(actor, cook.id, false);
+    await assert.rejects(auth.switchByPin(actor, '4321'), /not recognised/);
+  });
+
+  test('table status shows open bills, kitchen progress and guest requests', async () => {
+    const [table] = await tables.list(actor.restaurantId);
+    const dish = await menu.createItem(actor, { name: 'Status toast', priceMinor: 500 });
+    await orders.createStaffOrder(actor, {
+      restaurantId: actor.restaurantId, tableId: table.id, clientRef: 'status-1', lines: [{ menuItemId: dish.id, quantity: 2 }],
+    });
+    await orders.requestAssistance(actor.restaurantId, table.id, 'waiter');
+    const status = (await tables.status(actor.restaurantId)).find((row) => row.id === table.id)!;
+    assert.ok(status.sessionId);
+    assert.equal(status.balanceMinor, 1000);
+    assert.equal(status.awaitingKitchen, 1);
+    assert.equal(status.assistanceKind, 'waiter');
+    await assert.rejects(orders.requestAssistance(actor.restaurantId, table.id, 'pizza'), /what you need/);
+    const others = (await tables.status(actor.restaurantId)).filter((row) => row.id !== table.id);
+    assert.ok(others.every((row) => row.sessionId === null && row.balanceMinor === 0));
+  });
+
+  test('Z-report reconciles the cash drawer including cash tips', async () => {
+    const dish = await menu.createItem(actor, { name: 'Z coffee', priceMinor: 300 });
+    const order = await orders.createStaffOrder(actor, {
+      restaurantId: actor.restaurantId, fulfillmentType: 'takeaway', customerLabel: 'Z', clientRef: 'z-1',
+      lines: [{ menuItemId: dish.id, quantity: 1 }],
+    });
+    await orders.setStatus(actor, order.id, 'accepted');
+    await orders.recordPayment(actor, order.id, 'cash', 300, 50);
+    const date = (await reports.zReport(actor.restaurantId)).businessDate;
+    const counted = await reports.saveCashCount(actor, { date, openingFloatMinor: 10000, countedCashMinor: 10300 });
+    assert.equal(counted.cashDrawer.expectedCashMinor, 10350);
+    assert.equal(counted.cashDrawer.varianceMinor, -50);
+    assert.equal(counted.tipsMinor, 50);
+    await assert.rejects(reports.saveCashCount(actor, { date: 'today', openingFloatMinor: 1 }), /amounts/);
+  });
+});
+
+describe('upsell and guest feedback', () => {
+  test('upsell flag is public and feedback is one per served order', async () => {
+    const dish = await menu.createItem(owner, { name: 'Upsell fries', priceMinor: 350 });
+    await menu.updateItem(owner, dish.id, { isUpsell: true });
+    assert.equal((await menu.getPublicMenu(owner.restaurantId)).items.find((item) => item.id === dish.id)?.isUpsell, true);
+    await assert.rejects(menu.updateItem(owner, dish.id, { isUpsell: 'yes' } as never), /upsell/);
+
+    const order = await orders.createStaffOrder(owner, {
+      restaurantId: owner.restaurantId, fulfillmentType: 'takeaway', customerLabel: 'Rate', clientRef: 'feedback-1',
+      lines: [{ menuItemId: dish.id, quantity: 1 }],
+    });
+    await assert.rejects(orders.saveFeedback(owner.restaurantId, order.id, 5, null), /served/);
+    await orders.setStatus(owner, order.id, 'accepted');
+    const preparing = await orders.setStatus(owner, order.id, 'preparing');
+    await orders.setStatus(owner, order.id, 'ready', undefined, true, new Date(preparing.updatedAt).toISOString());
+    await orders.setStatus(owner, order.id, 'served');
+    await assert.rejects(orders.saveFeedback(owner.restaurantId, order.id, 6, null), /1 to 5/);
+    await orders.saveFeedback(owner.restaurantId, order.id, 2, 'Cold fries');
+    await assert.rejects(orders.saveFeedback(owner.restaurantId, order.id, 5, null), /already/);
+    const feedback = await reports.feedback(owner.restaurantId);
+    assert.equal(feedback.recent[0].comment, 'Cold fries');
+    assert.equal(feedback.average, 2);
+    await assert.rejects(restaurants.update(owner, { googleReviewUrl: 'http://not-secure.example' }), /https/);
   });
 });

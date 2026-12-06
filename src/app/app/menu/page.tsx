@@ -130,7 +130,12 @@ export default function MenuPage() {
     setStationError("");
     try {
       const form = new FormData(event.currentTarget);
-      const updated = await api<MenuItem>(`/menu/items/${stationItem.id}`, { method: "PATCH", token, json: { prepStation: form.get("station") } });
+      const updated = await api<MenuItem>(`/menu/items/${stationItem.id}`, { method: "PATCH", token, json: {
+        prepStation: form.get("station"),
+        taxCategory: form.get("taxCategory"),
+        taxRateBp: form.get("taxRate") === "" ? null : Math.round(Number(form.get("taxRate")) * 100),
+        isUpsell: form.get("isUpsell") === "on",
+      } });
       setItems((items) => items.map((item) => item.id === updated.id ? updated : item));
       setStationItem(null);
     } catch (error) {
@@ -244,13 +249,30 @@ export default function MenuPage() {
         {stationItem && <dialog ref={(node) => { if (node && !node.open) node.showModal(); }} onClose={() => setStationItem(null)}
           onCancel={(event) => { if (savingStation) event.preventDefault(); }} aria-labelledby="prep-station-title"
           className="card fixed inset-0 m-auto w-[calc(100%-2rem)] max-w-md p-5 backdrop:bg-black/50">
-          <h2 id="prep-station-title" className="display text-2xl">Prep station for {stationItem.name}</h2>
+          <h2 id="prep-station-title" className="display text-2xl">Station, tax and upsell for {stationItem.name}</h2>
           <form className="mt-4 space-y-3" onSubmit={saveStation}>
             <label className="block text-sm">Station name
               <input className="field mt-1" name="station" list="existing-prep-stations" maxLength={40} defaultValue={stationItem.prepStation ?? ""} placeholder="e.g. Bar" />
             </label>
             <datalist id="existing-prep-stations">{stations.map((station) => <option key={station} value={station} />)}</datalist>
-            <p className="text-sm text-[var(--ink-soft)]">Applies to new tickets. Leave it blank to clear the station.</p>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="block text-sm">Tax category
+                <select className="field mt-1" name="taxCategory" defaultValue={stationItem.taxCategory ?? "standard"}>
+                  <option value="standard">Standard</option>
+                  <option value="reduced">Reduced on takeaway</option>
+                  <option value="zero">Zero-rated</option>
+                </select>
+              </label>
+              <label className="block text-sm">Item tax rate (%)
+                <input className="field mt-1" name="taxRate" type="number" min={0} max={30} step={0.01} placeholder="Venue rate"
+                  defaultValue={stationItem.taxRateBp == null ? "" : stationItem.taxRateBp / 100} />
+              </label>
+            </div>
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" name="isUpsell" defaultChecked={stationItem.isUpsell ?? false} />
+              Suggest at checkout (&ldquo;Add a side or drink?&rdquo;)
+            </label>
+            <p className="text-sm text-[var(--ink-soft)]">Applies to new tickets. Leave the station blank to clear it, and the rate blank to use the venue rate (e.g. 7% food, 19% drinks in Germany).</p>
             {stationError && <p role="alert" className="text-sm text-[var(--chili-dark)]">{stationError}</p>}
             <div className="flex gap-2"><button disabled={savingStation} className="btn btn-ink">Save station</button>
               <button type="button" disabled={savingStation} className="btn btn-ghost" onClick={() => setStationItem(null)}>Cancel</button></div>

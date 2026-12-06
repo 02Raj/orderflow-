@@ -1,3 +1,4 @@
+import { staffPinHash } from '../auth/pin';
 import { randomUUID } from 'node:crypto';
 import * as bcrypt from 'bcryptjs';
 import { DatabaseService } from './database.service';
@@ -35,9 +36,9 @@ export class SeedService {
     );
 
     await this.db.query(
-      `insert into users (id, restaurant_id, email, password_hash, full_name, role, staff_pin)
-       values ($1, $2, $3, $4, 'Kitchen', 'kitchen', '1234')`,
-      [randomUUID(), restaurantId, 'kitchen@harbourandrye.demo', await bcrypt.hash('harbour-demo', 10)],
+      `insert into users (id, restaurant_id, email, password_hash, full_name, role, staff_pin, staff_pin_hash)
+       values ($1, $2, $3, $4, 'Kitchen', 'kitchen', '1234', $5)`,
+      [randomUUID(), restaurantId, 'kitchen@harbourandrye.demo', await bcrypt.hash('harbour-demo', 10), staffPinHash(restaurantId, '1234')],
     );
 
     await this.db.query(

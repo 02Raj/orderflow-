@@ -148,7 +148,7 @@ export const REGIONS: Region[] = [
     currency: "AED",
     symbol: "AED ",
     symbolAfter: false,
-    decimals: 0,
+    decimals: 2,
     decimalSep: ".",
     groupSep: ",",
     grouping: "western",
@@ -161,7 +161,7 @@ export const REGIONS: Region[] = [
     venueKind: "Terrace café",
     payments: "Card terminal, Apple Pay, cash",
     priceFactor: 3.5,
-    priceStep: 1,
+    priceStep: 0.5,
     fxPerUsd: 3.6725,
   },
   {

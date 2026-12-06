@@ -1,6 +1,11 @@
 import { DatabaseService } from '../database/database.service';
 import { RestaurantsService } from '../restaurants/restaurants.service';
 import { businessDateFor } from '../orders/orders.service';
+import { AuthenticatedUser } from '../common/types';
+import { BadRequestException } from '../errors';
+
+const isDate = (value: unknown): value is string => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
+const isAmount = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= 100_000_000;
 
 export class ReportsService {
   constructor(
@@ -17,11 +22,15 @@ export class ReportsService {
       grossMinor: number;
       netMinor: number;
       taxMinor: number;
+      serviceChargeMinor: number;
+      municipalityFeeMinor: number;
     }>(
       `select count(*)::int as "orderCount",
               coalesce(sum(total_minor), 0)::int as "grossMinor",
               coalesce(sum(subtotal_minor), 0)::int as "netMinor",
-              coalesce(sum(tax_minor), 0)::int as "taxMinor"
+              coalesce(sum(tax_minor), 0)::int as "taxMinor",
+              coalesce(sum(service_charge_minor), 0)::int as "serviceChargeMinor",
+              coalesce(sum(municipality_fee_minor), 0)::int as "municipalityFeeMinor"
        from orders
        where restaurant_id = $1 and business_date = $2 and status not in ('cancelled', 'void')`,
       [restaurantId, businessDate],
@@ -73,12 +82,98 @@ export class ReportsService {
       grossMinor,
       netMinor: totals?.netMinor ?? 0,
       taxMinor: totals?.taxMinor ?? 0,
+      serviceChargeMinor: totals?.serviceChargeMinor ?? 0,
+      municipalityFeeMinor: totals?.municipalityFeeMinor ?? 0,
       averageTicketMinor: orderCount ? Math.round(grossMinor / orderCount) : 0,
       topItems,
       cancelled: cancelled ?? { count: 0, amountMinor: 0 },
       byStatus,
       peakHours,
     };
+  }
+
+  /**
+   * End-of-day Z-report: sales, discounts, cancellations, payments by method with tips, and the cash drawer.
+   * Payments count on the local date they were recorded; expected cash = opening float + cash taken (incl. cash tips).
+   */
+  async zReport(restaurantId: string, date?: string) {
+    if (date !== undefined && !isDate(date)) throw new BadRequestException('Choose a valid date.');
+    const sales = await this.day(restaurantId, date);
+    const restaurant = await this.restaurants.findById(restaurantId);
+    const args = [restaurantId, sales.businessDate, restaurant.timezone];
+    const [discounts, cancellations, payments, drawer] = await Promise.all([
+      this.db.one<{ count: number; amountMinor: number; comps: number }>(
+        `select count(*) filter (where discount_minor > 0)::int as count, coalesce(sum(discount_minor), 0)::int as "amountMinor",
+                count(*) filter (where discount_minor > 0 and total_minor = 0)::int as comps
+         from orders where restaurant_id = $1 and business_date = $2 and status not in ('cancelled', 'void')`, args.slice(0, 2),
+      ),
+      this.db.many<{ status: string; count: number; amountMinor: number }>(
+        `select status, count(*)::int as count, coalesce(sum(total_minor), 0)::int as "amountMinor"
+         from orders where restaurant_id = $1 and business_date = $2 and status in ('cancelled', 'void') group by status`, args.slice(0, 2),
+      ),
+      this.db.many<{ method: string; netMinor: number; tipsMinor: number; reversedMinor: number }>(
+        `select method, coalesce(sum(amount_minor), 0)::int as "netMinor", coalesce(sum(tip_minor), 0)::int as "tipsMinor",
+                coalesce(-sum(amount_minor) filter (where amount_minor < 0), 0)::int as "reversedMinor"
+         from payments where restaurant_id = $1 and (created_at at time zone $3)::date = $2::date
+         group by method order by method`, args,
+      ),
+      this.db.one<{ openingFloatMinor: number; countedCashMinor: number | null; note: string | null; updatedAt: string }>(
+        `select opening_float_minor as "openingFloatMinor", counted_cash_minor as "countedCashMinor", note, updated_at as "updatedAt"
+         from cash_drawer_counts where restaurant_id = $1 and business_date = $2`, args.slice(0, 2),
+      ),
+    ]);
+    const cash = payments.find((payment) => payment.method === 'cash');
+    const openingFloatMinor = drawer?.openingFloatMinor ?? 0;
+    const expectedCashMinor = openingFloatMinor + (cash?.netMinor ?? 0) + (cash?.tipsMinor ?? 0);
+    const countedCashMinor = drawer?.countedCashMinor ?? null;
+    return {
+      ...sales,
+      discounts: discounts ?? { count: 0, amountMinor: 0, comps: 0 },
+      cancellations,
+      payments,
+      tipsMinor: payments.reduce((sum, payment) => sum + payment.tipsMinor, 0),
+      takenMinor: payments.reduce((sum, payment) => sum + payment.netMinor, 0),
+      cashDrawer: {
+        openingFloatMinor,
+        countedCashMinor,
+        expectedCashMinor,
+        varianceMinor: countedCashMinor == null ? null : countedCashMinor - expectedCashMinor,
+        note: drawer?.note ?? null,
+        updatedAt: drawer?.updatedAt ?? null,
+      },
+    };
+  }
+
+  async feedback(restaurantId: string) {
+    const [summary, recent] = await Promise.all([
+      this.db.one<{ count: number; average: number | null }>(
+        `select count(*)::int as count, round(avg(rating)::numeric, 1)::float as average
+         from guest_feedback where restaurant_id = $1 and created_at > now() - interval '30 days'`, [restaurantId],
+      ),
+      this.db.many<{ rating: number; comment: string | null; createdAt: string; orderNumber: number; tableNumber: number | null }>(
+        `select f.rating, f.comment, f.created_at as "createdAt", o.order_number as "orderNumber", t.table_number as "tableNumber"
+         from guest_feedback f join orders o on o.id = f.order_id left join dining_tables t on t.id = o.table_id
+         where f.restaurant_id = $1 order by f.created_at desc limit 30`, [restaurantId],
+      ),
+    ]);
+    return { count: summary?.count ?? 0, average: summary?.average ?? null, recent };
+  }
+
+  async saveCashCount(user: AuthenticatedUser, input: { date?: unknown; openingFloatMinor?: unknown; countedCashMinor?: unknown; note?: unknown }) {
+    const note = typeof input.note === 'string' ? input.note.trim() : '';
+    if (!isDate(input.date) || !isAmount(input.openingFloatMinor) ||
+        (input.countedCashMinor != null && !isAmount(input.countedCashMinor)) || note.length > 200) {
+      throw new BadRequestException('Enter the opening float and counted cash as amounts.');
+    }
+    await this.db.query(
+      `insert into cash_drawer_counts (restaurant_id, business_date, opening_float_minor, counted_cash_minor, note, counted_by)
+       values ($1, $2, $3, $4, $5, $6)
+       on conflict (restaurant_id, business_date) do update
+       set opening_float_minor = excluded.opening_float_minor, counted_cash_minor = excluded.counted_cash_minor,
+           note = excluded.note, counted_by = excluded.counted_by, updated_at = now()`,
+      [user.restaurantId, input.date, input.openingFloatMinor, input.countedCashMinor ?? null, note || null, user.id],
+    );
+    return this.zReport(user.restaurantId, input.date);
   }
 
   async range(restaurantId: string, from: string, to: string) {

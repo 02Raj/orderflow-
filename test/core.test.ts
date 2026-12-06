@@ -1,5 +1,5 @@
 import { parseMenuText } from '../src/server/menu/menu.service';
-import { computeTotals } from '../src/server/common/money';
+import { computeBill, computeTotals, itemTaxRateBp, venueTaxProfile } from '../src/server/common/money';
 import { businessDateFor } from '../src/server/orders/orders.service';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -59,4 +59,48 @@ test('global country presets include major markets', async () => {
   for (const code of ['US', 'GB', 'IN', 'AE', 'SG', 'DE', 'BR', 'ZA', 'BH', 'OM', 'KW', 'AU', 'IE']) {
     assert.ok(codes.includes(code), `missing ${code}`);
   }
+});
+
+test('Dubai bill stacks service charge, municipality fee and VAT on the fees', () => {
+  const bill = computeBill([{ grossMinor: 10000 }], {
+    taxRateBp: 500, taxInclusive: false, serviceChargeBp: 1000, municipalityFeeBp: 700, feesTaxable: true,
+  });
+  assert.deepEqual(bill, { subtotalMinor: 10000, serviceChargeMinor: 1000, municipalityFeeMinor: 700, taxMinor: 585, totalMinor: 12285 });
+});
+
+test('optional UK service charge is added without VAT on top of VAT-inclusive prices', () => {
+  const bill = computeBill([{ grossMinor: 1200 }], { taxRateBp: 2000, taxInclusive: true, serviceChargeBp: 1250 });
+  assert.equal(bill.taxMinor, 200);
+  assert.equal(bill.serviceChargeMinor, 125);
+  assert.equal(bill.totalMinor, 1325);
+});
+
+test('US service charge and sales tax are both added to the menu price', () => {
+  const bill = computeBill([{ grossMinor: 1000 }], { taxRateBp: 888, taxInclusive: false, serviceChargeBp: 1800 });
+  assert.deepEqual(bill, { subtotalMinor: 1000, serviceChargeMinor: 180, municipalityFeeMinor: 0, taxMinor: 89, totalMinor: 1269 });
+});
+
+test('mixed rates are taxed per rate: UK cold takeaway and German food vs drinks', () => {
+  const uk = { taxRateBp: 2000, takeawayTaxRateBp: 0 };
+  const coffee = itemTaxRateBp({ taxCategory: 'standard' }, uk, true);
+  const sandwich = itemTaxRateBp({ taxCategory: 'reduced' }, uk, true);
+  assert.equal(itemTaxRateBp({ taxCategory: 'reduced' }, uk, false), 2000);
+  assert.equal(itemTaxRateBp({ taxCategory: 'zero', taxRateBp: 2000 }, uk, false), 0);
+  const takeaway = computeBill([{ grossMinor: 300, taxRateBp: coffee }, { grossMinor: 450, taxRateBp: sandwich }], { taxRateBp: 2000, taxInclusive: true });
+  assert.deepEqual(takeaway, { subtotalMinor: 700, serviceChargeMinor: 0, municipalityFeeMinor: 0, taxMinor: 50, totalMinor: 750 });
+
+  const de = { taxRateBp: 1900 };
+  const bill = computeBill([
+    { grossMinor: 1070, taxRateBp: itemTaxRateBp({ taxRateBp: 700 }, de, false) },
+    { grossMinor: 595, taxRateBp: itemTaxRateBp({}, de, false) },
+  ], { taxRateBp: 1900, taxInclusive: true });
+  assert.deepEqual(bill, { subtotalMinor: 1500, serviceChargeMinor: 0, municipalityFeeMinor: 0, taxMinor: 165, totalMinor: 1665 });
+});
+
+test('service charge is for table orders only and a single-rate bill matches the old totals', () => {
+  const venue = { taxRateBp: 500, taxInclusive: true, serviceChargeBp: 1000, municipalityFeeBp: 700 };
+  assert.equal(venueTaxProfile(venue, true).serviceChargeBp, 0);
+  assert.equal(venueTaxProfile(venue, false).serviceChargeBp, 1000);
+  const legacy = computeTotals(1650, { taxRateBp: 2000, taxInclusive: true });
+  assert.deepEqual(computeBill([{ grossMinor: 1000 }, { grossMinor: 650 }], { taxRateBp: 2000, taxInclusive: true }), legacy);
 });

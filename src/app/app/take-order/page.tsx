@@ -7,7 +7,7 @@ import { PageHeader } from "@/components/ui";
 import { ThermalPrintSheet } from "@/components/thermal-print-sheet";
 import { ApiError, api, formatMoney } from "@/lib/api";
 import { getToken, getUser, isDefaultLocationSession } from "@/lib/session";
-import { computeTotals } from "@/lib/tax";
+import { computeBill, itemTaxRateBp, venueTaxProfile } from "@/lib/tax";
 import type { DiningTable, MenuCategory, MenuItem, Order, Restaurant } from "@/lib/types";
 import { isAwaitingKitchen, syncIsStale, ticketStatusLabel, useNow } from "@/lib/use-order-stream";
 import Link from "next/link";
@@ -140,6 +140,11 @@ export default function TakeOrderPage() {
       if (controller.signal.aborted) return;
       setVenue(restaurant);
       setTables(dining.filter((table) => table.isActive));
+      const preset = new URLSearchParams(window.location.search).get("table");
+      if (preset && dining.some((table) => table.isActive && table.id === preset)) {
+        setFulfillmentType("dine_in");
+        setTableId(preset);
+      }
       setCategories(menu.categories);
       setItems(menu.items.filter((item) => item.isAvailable));
     }).catch(() => {
@@ -156,8 +161,15 @@ export default function TakeOrderPage() {
   }, [selected]);
 
   const count = lines.reduce((sum, line) => sum + line.quantity, 0);
-  const subtotal = lines.reduce((sum, line) => sum + (line.item.priceMinor + optionCost(line.item, line.modifierIds)) * line.quantity, 0);
-  const totals = computeTotals(subtotal, { taxRateBp: venue?.taxRateBp ?? 0, taxInclusive: venue?.taxInclusive ?? false });
+  const takeawayTotals = (pendingAttempt?.fulfillmentType ?? fulfillmentType) === "takeaway";
+  const taxVenue = venue ?? { taxRateBp: 0, taxInclusive: false };
+  const totals = computeBill(
+    lines.map((line) => ({
+      grossMinor: (line.item.priceMinor + optionCost(line.item, line.modifierIds)) * line.quantity,
+      taxRateBp: itemTaxRateBp(line.item, taxVenue, takeawayTotals),
+    })),
+    venueTaxProfile(taxVenue, takeawayTotals),
+  );
   const money = (minor: number) => formatMoney(minor, venue?.currency ?? "USD", venue?.locale);
   const activeFulfillmentType = pendingAttempt?.fulfillmentType ?? fulfillmentType;
   const currentTable = tables.find((table) => table.id === (pendingAttempt?.tableId ?? tableId));
@@ -400,8 +412,14 @@ export default function TakeOrderPage() {
                   <textarea className="field mt-1" rows={2} value={note} disabled={!!pendingAttempt} onChange={(e) => setNote(e.target.value)} />
                 </label>
               </details>
-              {totals.taxMinor > 0 && !venue?.taxInclusive ? <p className="mt-2 flex justify-between gap-2 text-sm text-[var(--ink-soft)]">
-                <span>Subtotal</span><span>{money(totals.subtotalMinor)}</span>
+              {(totals.taxMinor > 0 && !venue?.taxInclusive) || totals.serviceChargeMinor || totals.municipalityFeeMinor ? <p className="mt-2 flex justify-between gap-2 text-sm text-[var(--ink-soft)]">
+                <span>{venue?.taxInclusive ? "Net" : "Subtotal"}</span><span>{money(totals.subtotalMinor)}</span>
+              </p> : null}
+              {totals.serviceChargeMinor > 0 ? <p className="mt-2 flex justify-between gap-2 text-sm text-[var(--ink-soft)]">
+                <span>{venue?.serviceChargeLabel || "Service charge"}</span><span>{money(totals.serviceChargeMinor)}</span>
+              </p> : null}
+              {totals.municipalityFeeMinor > 0 ? <p className="mt-2 flex justify-between gap-2 text-sm text-[var(--ink-soft)]">
+                <span>Municipality fee</span><span>{money(totals.municipalityFeeMinor)}</span>
               </p> : null}
               {totals.taxMinor > 0 ? <p className="mt-2 flex justify-between gap-2 text-sm text-[var(--ink-soft)]">
                 <span>{venue?.taxLabel}{venue?.taxInclusive ? " included" : ""}</span><span>{money(totals.taxMinor)}</span>

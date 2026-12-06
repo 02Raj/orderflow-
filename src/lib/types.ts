@@ -21,6 +21,16 @@ export interface Restaurant {
   taxInclusive: boolean;
   taxRegion?: string | null;
   taxNumber?: string | null;
+  serviceChargeBp?: number;
+  serviceChargeLabel?: string | null;
+  municipalityFeeBp?: number;
+  feesTaxable?: boolean;
+  takeawayTaxRateBp?: number | null;
+  receiptHeader?: string | null;
+  receiptFooter?: string | null;
+  tipsEnabled?: boolean;
+  paymentLinkUrl?: string | null;
+  googleReviewUrl?: string | null;
   phone: string | null;
   address: string | null;
   orderingPaused: boolean;
@@ -60,6 +70,11 @@ export interface MenuItem {
   allergens?: string[];
   dietary?: string[];
   allergensConfirmed?: boolean;
+  /** Item tax override in basis points; null uses the venue rate. */
+  taxRateBp?: number | null;
+  taxCategory?: import('./tax').TaxCategory;
+  /** Suggested in the "Add a side or drink?" strip at checkout. */
+  isUpsell?: boolean;
   modifiers: MenuModifier[];
   modifierGroups?: ModifierGroup[];
 }
@@ -77,6 +92,8 @@ export interface DiningTable {
   area: string | null;
   qrToken: string;
   isActive: boolean;
+  assistanceRequestedAt?: string | null;
+  assistanceKind?: "waiter" | "bill" | null;
 }
 
 export interface OrderItem {
@@ -91,6 +108,8 @@ export interface OrderItem {
   modifiers?: { name: string; priceAdjustmentMinor?: number }[];
   /** Declared dish allergens at order time; null when the dish had no declaration. */
   allergens?: string[] | null;
+  /** Set when the item was settled through split-by-item. */
+  paidAt?: string | null;
 }
 
 export interface Order {
@@ -109,6 +128,13 @@ export interface Order {
   correctionSummary: string | null;
   taxMinor: number;
   subtotalMinor: number;
+  serviceChargeMinor?: number;
+  municipalityFeeMinor?: number;
+  tipMinor?: number;
+  discountMinor?: number;
+  discountReason?: string | null;
+  pickupPhone?: string | null;
+  scheduledFor?: string | null;
   note: string | null;
   allergyRequest?: string[];
   allergyNote?: string | null;

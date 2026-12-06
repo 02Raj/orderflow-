@@ -4,6 +4,7 @@ import { PageHeader, SkeletonGrid } from "@/components/ui";
 import { api, formatElapsed, formatMoney } from "@/lib/api";
 import { getToken, getUser } from "@/lib/session";
 import { Restaurant } from "@/lib/types";
+import { TableGrid } from "@/components/table-grid";
 import { elapsedFrom, isAwaitingKitchen, syncIsStale, ticketStatusLabel, useNow, useOrderStream } from "@/lib/use-order-stream";
 import Link from "next/link";
 import { useEffect, useState } from "react";
@@ -130,6 +131,8 @@ export default function FloorPage() {
                 <dd className="display mt-1 text-3xl">{restaurant?.orderingPaused ? "Paused" : "Active"}</dd>
               </div>
             </dl>
+
+            <TableGrid refreshKey={lastSyncAt} currency={currency} locale={locale} />
 
             <div className="mt-6 grid items-start gap-6 lg:grid-cols-2">
               <section aria-labelledby="pickup-heading" className="card p-5">

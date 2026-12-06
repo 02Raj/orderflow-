@@ -5,7 +5,7 @@ import { DatabaseService, type QueryClient } from '../database/database.service'
 import { AuditService } from '../audit/audit.service';
 import { isOrderingOpen, RestaurantsService } from '../restaurants/restaurants.service';
 import { AuthenticatedUser, FulfillmentType, OrderStatus } from '../common/types';
-import { computeTotals } from '../common/money';
+import { computeBill, itemTaxRateBp, venueTaxProfile, type BillLine, type TaxProfile } from '../common/money';
 import { modifierSelectionError } from '../../lib/modifiers';
 import { normalizeAllergens } from '../../lib/allergens';
 import type { ModifierGroup } from '../../lib/types';
@@ -39,7 +39,13 @@ export interface GuestOrderInput {
   guestBillKeyHash?: string;
   allergyRequest?: unknown;
   allergyNote?: unknown;
+  tipMinor?: unknown;
+  pickupPhone?: unknown;
+  scheduledFor?: unknown;
 }
+
+const isMinor = (value: unknown, max: number): value is number =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= max;
 
 export class OrdersService {
   private static readonly buses = new WeakMap<DatabaseService, EventEmitter>();
@@ -88,13 +94,24 @@ export class OrdersService {
     if (input.channel !== 'staff' && !isOrderingOpen(restaurant)) {
       throw new BadRequestException('This venue is not taking QR orders right now');
     }
-    const resolvedLines = await this.resolveLines(input.restaurantId, input.lines);
-    const gross = resolvedLines.reduce((sum, line) => sum + line.unitPriceMinor * line.quantity, 0);
-
-    const totals = computeTotals(gross, {
-      taxRateBp: restaurant.taxRateBp,
-      taxInclusive: restaurant.taxInclusive,
-    });
+    const takeaway = fulfillmentType === 'takeaway';
+    const resolvedLines = await this.resolveLines(input.restaurantId, input.lines, (item) => itemTaxRateBp(item, restaurant, takeaway));
+    const profile = venueTaxProfile(restaurant, takeaway);
+    const totals = computeBill(resolvedLines.map((line) => ({ grossMinor: line.unitPriceMinor * line.quantity, taxRateBp: line.taxRateBp })), profile);
+    const tipMinor = input.tipMinor ?? 0;
+    if (!isMinor(tipMinor, totals.totalMinor) || (tipMinor > 0 && !restaurant.tipsEnabled)) {
+      throw new BadRequestException('Choose a tip up to the order total.');
+    }
+    const phone = typeof input.pickupPhone === 'string' ? input.pickupPhone.trim() : '';
+    if ((input.pickupPhone != null && typeof input.pickupPhone !== 'string') || !/^[+\d][\d ()-]{5,24}$|^$/.test(phone)) {
+      throw new BadRequestException('Enter a valid phone number, or leave it blank.');
+    }
+    const scheduledFor = input.scheduledFor == null || input.scheduledFor === '' ? null : new Date(String(input.scheduledFor));
+    if (scheduledFor && (Number.isNaN(scheduledFor.getTime()) || scheduledFor.getTime() < Date.now() - 60_000 ||
+        scheduledFor.getTime() > Date.now() + 7 * 86_400_000)) {
+      throw new BadRequestException('Choose a pickup time within the next 7 days.');
+    }
+    if ((phone || scheduledFor) && fulfillmentType !== 'takeaway') throw new BadRequestException('Pickup details are for takeaway orders.');
     if (input.expectedTotalMinor !== undefined && input.expectedTotalMinor !== totals.totalMinor) {
       throw new HttpError(409, 'Your total changed. Review the updated cart before sending.', { error: 'menu_changed' });
     }
@@ -124,8 +141,11 @@ export class OrdersService {
       `insert into orders (id, restaurant_id, table_id, fulfillment_type, order_number, business_date, channel, status,
                            customer_label, subtotal_minor, tax_minor, total_minor, paid_minor,
                            note, client_ref, created_at, tax_rate_snapshot_bp, tax_inclusive_snapshot, table_session_id, guest_bill_key_hash,
-                           allergy_request, allergy_note)
-       values ($1, $2, $3, $4, $5, $6, $7, 'new', $8, $9, $10, $11, 0, $12, $13, $14, $15, $16, $17, $18, $19, $20)`,
+                           allergy_request, allergy_note, service_charge_minor, municipality_fee_minor,
+                           service_charge_bp_snapshot, municipality_fee_bp_snapshot, fees_taxable_snapshot,
+                           tip_minor, pickup_phone, scheduled_for)
+       values ($1, $2, $3, $4, $5, $6, $7, 'new', $8, $9, $10, $11, 0, $12, $13, $14, $15, $16, $17, $18, $19, $20,
+               $21, $22, $23, $24, $25, $26, $27, $28)`,
       [
         orderId,
         input.restaurantId,
@@ -147,6 +167,14 @@ export class OrdersService {
         sessionId && input.channel !== 'staff' ? input.guestBillKeyHash ?? null : null,
         allergyRequest,
         allergyNote || null,
+        totals.serviceChargeMinor,
+        totals.municipalityFeeMinor,
+        profile.serviceChargeBp,
+        profile.municipalityFeeBp,
+        profile.feesTaxable,
+        tipMinor,
+        phone || null,
+        scheduledFor?.toISOString() ?? null,
       ],
         );
 
@@ -189,7 +217,8 @@ export class OrdersService {
     return id;
   }
 
-  async closeTableBill(user: AuthenticatedUser, sessionId: string, version: unknown, method: unknown, split?: unknown) {
+  async closeTableBill(user: AuthenticatedUser, sessionId: string, version: unknown, method: unknown, split?: unknown, tipMinor: unknown = 0) {
+    if (!isMinor(tipMinor, 10_000_000) || (tipMinor > 0 && !method)) throw new BadRequestException('Enter a valid tip.');
     if (!/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(sessionId)) throw new NotFoundException('Table bill not found');
     if (typeof version !== 'string' || (method !== null && !isMethodSlug(method))) {
       throw new BadRequestException('Confirm the bill and choose a payment method for any outstanding balance.');
@@ -229,15 +258,21 @@ export class OrdersService {
       const balance = unpaid.reduce((sum, order) => sum + order.totalMinor - order.paidMinor, 0);
       let secondRemaining = (second?.amountMinor as number | undefined) ?? 0;
       if (second && secondRemaining >= balance) throw new BadRequestException('The second amount must be less than the balance due.');
+      if (tipMinor > balance) throw new BadRequestException('Enter a tip up to the balance due.');
 
+      let tipLeft = tipMinor;
       for (const order of unpaid) {
         const due = order.totalMinor - order.paidMinor;
         const secondAmount = Math.min(due, secondRemaining);
-        if (due > secondAmount) await this.savePayment(tx, user, order.id, method as string, due - secondAmount);
+        if (due > secondAmount) {
+          await this.savePayment(tx, user, order.id, method as string, due - secondAmount, tipLeft);
+          tipLeft = 0;
+        }
         if (secondAmount > 0) await this.savePayment(tx, user, order.id, second!.method as string, secondAmount);
         secondRemaining -= secondAmount;
       }
       await tx.query('update table_sessions set closed_at = now(), closed_by = $2 where id = $1', [sessionId, user.id]);
+      await tx.query('update dining_tables set assistance_requested_at = null, assistance_kind = null where id = (select table_id from table_sessions where id = $1)', [sessionId]);
       await this.audit.record({
         restaurantId: user.restaurantId, userId: user.id, action: 'table_bill.closed',
         entity: 'table_session', entityId: sessionId, metadata: { tableId: table.id, tickets: orders.length },
@@ -249,7 +284,251 @@ export class OrdersService {
     return { closed: true, orderIds };
   }
 
-  private async resolveLines(restaurantId: string, lines: CreateOrderLine[]) {
+  /** Locks a table bill for settlement and checks staff reviewed its current version. */
+  private async lockTableBill(tx: QueryClient, user: AuthenticatedUser, sessionId: string, version: unknown) {
+    if (!/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(sessionId)) throw new NotFoundException('Table bill not found');
+    const table = await tx.one<{ id: string }>(
+      `select t.id from dining_tables t join table_sessions s on s.table_id = t.id
+       where s.id = $1 and s.restaurant_id = $2 and t.restaurant_id = $2 for update of t`,
+      [sessionId, user.restaurantId],
+    );
+    if (!table) throw new NotFoundException('Table bill not found');
+    const session = await tx.one<{ closedAt: string | null }>('select closed_at as "closedAt" from table_sessions where id = $1', [sessionId]);
+    if (session?.closedAt) throw new HttpError(409, 'This table bill was already closed.');
+    const orders = (await tx.query<{ id: string; status: string; totalMinor: number; paidMinor: number; updatedAt: string }>(
+      `select id, status, total_minor as "totalMinor", paid_minor as "paidMinor", updated_at as "updatedAt"
+       from orders where table_session_id = $1 and restaurant_id = $2 order by created_at, id for update`,
+      [sessionId, user.restaurantId],
+    )).rows;
+    if (tableBillVersion(orders) !== version) throw new HttpError(409, 'The table bill changed. Review the latest tickets and balance.');
+    return { tableId: table.id, orders };
+  }
+
+  /**
+   * Part-pays an open table bill: an amount (split equally) or chosen items (split by item).
+   * The table stays open until the balance reaches zero and every ticket is finished.
+   */
+  async payTableBill(user: AuthenticatedUser, sessionId: string, input: {
+    version?: unknown; method?: unknown; amountMinor?: unknown; itemIds?: unknown; tipMinor?: unknown;
+  }) {
+    const tip = input.tipMinor ?? 0;
+    if (!isMethodSlug(input.method) || !isMinor(tip, 10_000_000)) throw new BadRequestException('Choose a payment method and a valid tip.');
+    const itemIds = input.itemIds;
+    if (itemIds !== undefined && (!Array.isArray(itemIds) || !itemIds.length || itemIds.length > 200 ||
+        itemIds.some((id) => typeof id !== 'string'))) {
+      throw new BadRequestException('Choose the items being paid for.');
+    }
+    if (itemIds === undefined && !isMinor(input.amountMinor, 100_000_000)) throw new BadRequestException('Enter the amount being paid.');
+    await this.assertMethodsAllowed(user.restaurantId, [input.method]);
+    const method = input.method;
+
+    const result = await this.db.transaction(async (tx) => {
+      const { orders } = await this.lockTableBill(tx, user, sessionId, input.version);
+      const open = orders.filter((order) => !['cancelled', 'void'].includes(order.status) && order.totalMinor > order.paidMinor);
+      const balance = open.reduce((sum, order) => sum + order.totalMinor - order.paidMinor, 0);
+      const allocations = new Map<string, number>();
+      if (itemIds) {
+        const { rows: lines } = await tx.query<{ id: string; orderId: string; gross: number; paidAt: string | null }>(
+          `select id, order_id as "orderId", line_total_minor as gross, paid_at as "paidAt"
+           from order_items where order_id = any($1::uuid[])`, [open.map((order) => order.id)],
+        );
+        const chosen = new Set(itemIds as string[]);
+        if (lines.filter((line) => chosen.has(line.id)).length !== chosen.size || lines.some((line) => chosen.has(line.id) && line.paidAt)) {
+          throw new BadRequestException('Some of those items are already paid. Refresh the bill.');
+        }
+        for (const order of open) {
+          const own = lines.filter((line) => line.orderId === order.id);
+          const unpaid = own.filter((line) => !line.paidAt);
+          const picked = unpaid.filter((line) => chosen.has(line.id));
+          if (!picked.length) continue;
+          const due = order.totalMinor - order.paidMinor;
+          // Each item carries its share of the ticket's tax, fees and discount; the last item settles the rest.
+          const gross = own.reduce((sum, line) => sum + line.gross, 0) || 1;
+          const amount = picked.length === unpaid.length ? due
+            : Math.min(due, picked.reduce((sum, line) => sum + Math.floor((order.totalMinor * line.gross) / gross), 0));
+          if (amount > 0) allocations.set(order.id, amount);
+        }
+        await tx.query('update order_items set paid_at = now() where id = any($1::uuid[])', [[...chosen]]);
+      } else {
+        let left = input.amountMinor as number;
+        if (left <= 0 || left > balance) throw new BadRequestException('Enter an amount up to the balance due.');
+        for (const order of open) {
+          const amount = Math.min(left, order.totalMinor - order.paidMinor);
+          if (amount > 0) allocations.set(order.id, amount);
+          left -= amount;
+        }
+      }
+      if (!allocations.size) throw new BadRequestException('Nothing left to pay for those items.');
+      let tipLeft = tip;
+      for (const [orderId, amount] of allocations) {
+        await this.savePayment(tx, user, orderId, method, amount, tipLeft);
+        tipLeft = 0;
+      }
+      const paid = [...allocations.values()].reduce((sum, amount) => sum + amount, 0);
+      const finished = orders.every((order) => ['served', 'cancelled', 'void'].includes(order.status));
+      const closed = paid === balance && finished;
+      if (closed) {
+        await tx.query('update table_sessions set closed_at = now(), closed_by = $2 where id = $1', [sessionId, user.id]);
+      await tx.query('update dining_tables set assistance_requested_at = null, assistance_kind = null where id = (select table_id from table_sessions where id = $1)', [sessionId]);
+        await this.audit.record({
+          restaurantId: user.restaurantId, userId: user.id, action: 'table_bill.closed',
+          entity: 'table_session', entityId: sessionId, metadata: { tickets: orders.length, split: true },
+        }, tx);
+      }
+      return { paidMinor: paid, balanceMinor: balance - paid, closed };
+    });
+    this.events.emit(`orders:${user.restaurantId}`, { type: 'invalidated', order: null });
+    return result;
+  }
+
+  /** Moves an open table bill and its tickets to a free table. */
+  async moveTableBill(user: AuthenticatedUser, sessionId: string, targetTableId: unknown) {
+    if (typeof targetTableId !== 'string' || !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(targetTableId)) {
+      throw new BadRequestException('Choose a table to move to.');
+    }
+    const moved = await this.db.transaction(async (tx) => {
+      const session = await tx.one<{ tableId: string; closedAt: string | null }>(
+        'select table_id as "tableId", closed_at as "closedAt" from table_sessions where id = $1 and restaurant_id = $2',
+        [sessionId, user.restaurantId],
+      );
+      if (!session || session.closedAt) throw new NotFoundException('Open table bill not found');
+      if (session.tableId === targetTableId) throw new BadRequestException('The bill is already on that table.');
+      // Lock both tables in a fixed order so two moves cannot deadlock.
+      const locked = (await tx.query<{ id: string; tableNumber: number }>(
+        `select id, table_number as "tableNumber" from dining_tables
+         where id = any($1::uuid[]) and restaurant_id = $2 and is_active order by id for update`,
+        [[session.tableId, targetTableId], user.restaurantId],
+      )).rows;
+      const target = locked.find((table) => table.id === targetTableId);
+      if (!target) throw new BadRequestException('Choose an active table to move to.');
+      if (await tx.one('select id from table_sessions where table_id = $1 and closed_at is null', [targetTableId])) {
+        throw new BadRequestException(`Table ${target.tableNumber} already has an open bill.`);
+      }
+      await tx.query('update table_sessions set table_id = $2 where id = $1', [sessionId, targetTableId]);
+      await tx.query(
+        `update orders set table_id = $2, updated_at = now(),
+           customer_label = case when customer_label = concat('Table ', $4::text) then concat('Table ', $3::text) else customer_label end
+         where table_session_id = $1`,
+        [sessionId, targetTableId, String(target.tableNumber),
+          String(locked.find((table) => table.id === session.tableId)?.tableNumber ?? '')],
+      );
+      await this.audit.record({
+        restaurantId: user.restaurantId, userId: user.id, action: 'table_bill.moved',
+        entity: 'table_session', entityId: sessionId, metadata: { from: session.tableId, to: targetTableId },
+      }, tx);
+      return { tableId: targetTableId, tableNumber: target.tableNumber };
+    });
+    this.events.emit(`orders:${user.restaurantId}`, { type: 'invalidated', order: null });
+    return moved;
+  }
+
+  /** Discount or comp on one unpaid ticket. Lowers the taxable price, so tax and fees are recalculated. */
+  async setDiscount(user: AuthenticatedUser, orderId: string, input: { amountMinor?: unknown; percentBp?: unknown; reason?: unknown }) {
+    const reason = typeof input.reason === 'string' ? input.reason.trim() : '';
+    const byPercent = input.percentBp !== undefined;
+    if ((byPercent ? !isMinor(input.percentBp, 10_000) : !isMinor(input.amountMinor, 100_000_000)) ||
+        (!reason && (byPercent ? input.percentBp : input.amountMinor) !== 0) || reason.length > 160) {
+      throw new BadRequestException('Enter a discount and a reason.');
+    }
+    const restaurant = await this.restaurants.findById(user.restaurantId);
+    await this.db.transaction(async (tx) => {
+      const order = await tx.one<{
+        status: string; paid: number; subtotal: number; tax: number; total: number; rate: number | null; inclusive: boolean | null;
+        service: number; municipality: number; serviceBp: number | null; municipalityBp: number | null; feesTaxable: boolean | null;
+        discount: number;
+      }>(
+        `select status, paid_minor as paid, subtotal_minor as subtotal, tax_minor as tax, total_minor as total,
+                tax_rate_snapshot_bp as rate, tax_inclusive_snapshot as inclusive,
+                service_charge_minor as service, municipality_fee_minor as municipality,
+                service_charge_bp_snapshot as "serviceBp", municipality_fee_bp_snapshot as "municipalityBp",
+                fees_taxable_snapshot as "feesTaxable", discount_minor as discount
+         from orders where id = $1 and restaurant_id = $2 for update`,
+        [orderId, user.restaurantId],
+      );
+      if (!order) throw new NotFoundException('Order not found');
+      if (['cancelled', 'void'].includes(order.status) || order.paid > 0) {
+        throw new BadRequestException('Discounts can only be applied to unpaid tickets.');
+      }
+      const { rows } = await tx.query<{ gross: number; rate: number | null }>(
+        'select line_total_minor as gross, tax_rate_bp as rate from order_items where order_id = $1', [orderId],
+      );
+      const lines: BillLine[] = rows.map((row) => ({ grossMinor: row.gross, taxRateBp: row.rate }));
+      const gross = lines.reduce((sum, line) => sum + line.grossMinor, 0);
+      const tax: TaxProfile = {
+        taxRateBp: order.rate ?? restaurant.taxRateBp,
+        taxInclusive: order.inclusive ?? restaurant.taxInclusive,
+        serviceChargeBp: order.serviceBp ?? 0,
+        municipalityFeeBp: order.municipalityBp ?? 0,
+        feesTaxable: order.feesTaxable ?? false,
+      };
+      const original = computeBill(lines, tax, order.discount);
+      if (original.totalMinor !== order.total || original.taxMinor !== order.tax) {
+        throw new BadRequestException('This ticket uses earlier tax settings and cannot be repriced safely.');
+      }
+      const discount = byPercent ? Math.round((gross * (input.percentBp as number)) / 10_000) : input.amountMinor as number;
+      if (discount > gross) throw new BadRequestException('The discount cannot be more than the items on the ticket.');
+      const totals = computeBill(lines, tax, discount);
+      await tx.query(
+        `update orders set subtotal_minor = $2, tax_minor = $3, total_minor = $4, service_charge_minor = $5,
+           municipality_fee_minor = $6, discount_minor = $7, discount_reason = $8, updated_at = now()
+         where id = $1`,
+        [orderId, totals.subtotalMinor, totals.taxMinor, totals.totalMinor, totals.serviceChargeMinor,
+          totals.municipalityFeeMinor, discount, discount ? reason : null],
+      );
+      await this.audit.record({
+        restaurantId: user.restaurantId, userId: user.id, action: discount === gross && discount > 0 ? 'order.comped' : 'order.discounted',
+        entity: 'order', entityId: orderId, metadata: { discountMinor: discount, previousMinor: order.discount, reason },
+      }, tx);
+    });
+    return this.publishUpdate(user.restaurantId, orderId);
+  }
+
+  /** One private rating per served order. The guest is shown the public review link whatever they rate. */
+  async saveFeedback(restaurantId: string, orderId: string, rating: unknown, comment: unknown) {
+    const text = typeof comment === 'string' ? comment.trim() : '';
+    if (!Number.isInteger(rating) || (rating as number) < 1 || (rating as number) > 5 ||
+        (comment != null && typeof comment !== 'string') || text.length > 1000) {
+      throw new BadRequestException('Choose 1 to 5 stars.');
+    }
+    const order = await this.db.one<{ status: string }>('select status from orders where id = $1 and restaurant_id = $2', [orderId, restaurantId]);
+    if (!order) throw new NotFoundException('Order not found');
+    if (order.status !== 'served') throw new BadRequestException('You can rate your visit once your order is served.');
+    const saved = await this.db.query(
+      `insert into guest_feedback (id, restaurant_id, order_id, rating, comment) values ($1, $2, $3, $4, $5)
+       on conflict (order_id) do nothing`,
+      [randomUUID(), restaurantId, orderId, rating, text || null],
+    );
+    if (!saved.rowCount) throw new HttpError(409, 'Thanks, we already have your feedback for this order.');
+    return { saved: true };
+  }
+
+  /** Guest "call staff" or "request bill" from the QR table page. */
+  async requestAssistance(restaurantId: string, tableId: string, kind: unknown) {
+    if (kind !== 'waiter' && kind !== 'bill') throw new BadRequestException('Choose what you need.');
+    const result = await this.db.query(
+      `update dining_tables set assistance_requested_at = now(), assistance_kind = $3
+       where id = $1 and restaurant_id = $2 and is_active`,
+      [tableId, restaurantId, kind],
+    );
+    if (!result.rowCount) throw new NotFoundException('Table not found');
+    this.events.emit(`orders:${restaurantId}`, { type: 'invalidated', order: null });
+    return { requested: kind };
+  }
+
+  async clearAssistance(user: AuthenticatedUser, tableId: string) {
+    await this.db.query(
+      'update dining_tables set assistance_requested_at = null, assistance_kind = null where id = $1 and restaurant_id = $2',
+      [tableId, user.restaurantId],
+    );
+    this.events.emit(`orders:${user.restaurantId}`, { type: 'invalidated', order: null });
+    return { cleared: true };
+  }
+
+  private async resolveLines(
+    restaurantId: string,
+    lines: CreateOrderLine[],
+    taxRate: (item: { taxRateBp: number | null; taxCategory: string }) => number,
+  ) {
     const idsByLine = lines.map((line) => {
       const ids = line.modifierIds ?? [];
       if (!Array.isArray(ids) || ids.length > 200 || ids.some((id) => typeof id !== 'string') || ids.length !== new Set(ids).size) {
@@ -265,10 +544,12 @@ export class OrdersService {
       archived_at: string | null;
       prep_station: string | null;
       allergens: string[] | null;
+      tax_rate_bp: number | null;
+      tax_category: string;
       groups: ModifierGroup[];
       options: { id: string; name: string; groupId: string | null; price_adjustment_minor: number }[];
     }>(
-      `select i.id, i.name, i.price_minor, i.is_available, i.archived_at, i.prep_station,
+      `select i.id, i.name, i.price_minor, i.is_available, i.archived_at, i.prep_station, i.tax_rate_bp, i.tax_category,
          case when i.allergens_confirmed_at is null then null else i.allergens end as allergens,
          coalesce((select json_agg(json_build_object('id', g.id, 'name', g.name, 'minChoices', g.min_choices, 'maxChoices', g.max_choices))
                    from menu_modifier_groups g where g.menu_item_id = i.id), '[]'::json) as groups,
@@ -311,6 +592,7 @@ export class OrdersService {
         note: line.note ?? null,
         prepStation: item.prep_station,
         allergens: item.allergens,
+        taxRateBp: taxRate({ taxRateBp: item.tax_rate_bp, taxCategory: item.tax_category }),
         modifiers: modifiers.map((option) => {
           const group = item.groups.find((entry) => entry.id === option.groupId);
           return group ? { ...option, name: `${group.name}: ${option.name}` } : option;
@@ -326,13 +608,15 @@ export class OrdersService {
     const rows = items.map(({ id, line }) => ({
       id, menu_item_id: line.menuItemId, name: line.name, unit: line.unitPriceMinor,
       quantity: line.quantity, note: line.note, prep_station: line.prepStation, allergens: line.allergens,
+      tax_rate_bp: line.taxRateBp,
     }));
     await tx.query(
       `insert into order_items (id, order_id, restaurant_id, menu_item_id, name_snapshot,
-                                unit_price_minor, quantity, line_total_minor, note, status, prep_station, allergens_snapshot)
-       select id, $1, $2, menu_item_id, name, unit, quantity, unit * quantity, note, 'pending', prep_station, allergens
+                                unit_price_minor, quantity, line_total_minor, note, status, prep_station, allergens_snapshot, tax_rate_bp)
+       select id, $1, $2, menu_item_id, name, unit, quantity, unit * quantity, note, 'pending', prep_station, allergens, tax_rate_bp
        from jsonb_to_recordset($3::jsonb) as line(
-         id uuid, menu_item_id uuid, name text, unit integer, quantity integer, note text, prep_station text, allergens text[]
+         id uuid, menu_item_id uuid, name text, unit integer, quantity integer, note text, prep_station text, allergens text[],
+         tax_rate_bp integer
        )`,
       [orderId, restaurantId, JSON.stringify(rows)],
     );
@@ -359,12 +643,26 @@ export class OrdersService {
     if (!reason || reason.length > 160 || !Number.isInteger(patch.quantity) || patch.quantity < 0 || patch.quantity > 99) {
       throw new BadRequestException('Set a quantity from 0 to 99 and enter a correction reason.');
     }
-    const [addition] = addedLine ? await this.resolveLines(user.restaurantId, [addedLine]) : [];
     const restaurant = await this.restaurants.findById(user.restaurantId);
+    const orderType = await this.db.one<{ takeaway: boolean }>(
+      `select fulfillment_type = 'takeaway' as takeaway from orders where id = $1 and restaurant_id = $2`,
+      [orderId, user.restaurantId],
+    );
+    if (!orderType) throw new NotFoundException('Order not found');
+    const [addition] = addedLine
+      ? await this.resolveLines(user.restaurantId, [addedLine], (item) => itemTaxRateBp(item, restaurant, orderType.takeaway))
+      : [];
     const summary = await this.db.transaction(async (tx) => {
-      const order = await tx.one<{ status: string; paid: number; subtotal: number; tax: number; total: number; rate: number | null; inclusive: boolean | null }>(
+      const order = await tx.one<{
+        status: string; paid: number; subtotal: number; tax: number; total: number; rate: number | null; inclusive: boolean | null;
+        service: number; municipality: number; serviceBp: number | null; municipalityBp: number | null; feesTaxable: boolean | null;
+        discount: number;
+      }>(
         `select status, paid_minor as paid, subtotal_minor as subtotal, tax_minor as tax, total_minor as total,
-                tax_rate_snapshot_bp as rate, tax_inclusive_snapshot as inclusive
+                tax_rate_snapshot_bp as rate, tax_inclusive_snapshot as inclusive,
+                service_charge_minor as service, municipality_fee_minor as municipality,
+                service_charge_bp_snapshot as "serviceBp", municipality_fee_bp_snapshot as "municipalityBp",
+                fees_taxable_snapshot as "feesTaxable", discount_minor as discount
          from orders where id = $1 and restaurant_id = $2 for update`,
         [orderId, user.restaurantId],
       );
@@ -382,19 +680,28 @@ export class OrdersService {
       if (line.quantity !== patch.expectedQuantity || line.quantity === patch.quantity) {
         throw new BadRequestException('Quantity is unchanged or has already changed. Refresh the ticket.');
       }
-      const basket = await tx.one<{ gross: number; count: number }>(
-        'select coalesce(sum(line_total_minor), 0)::int as gross, count(*)::int as count from order_items where order_id = $1',
+      const { rows: basket } = await tx.query<{ id: string; gross: number; rate: number | null }>(
+        'select id, line_total_minor as gross, tax_rate_bp as rate from order_items where order_id = $1',
         [orderId],
       );
-      if (!basket || (basket.count === 1 && patch.quantity === 0)) {
+      if (!basket.length || (basket.length === 1 && patch.quantity === 0)) {
         throw new BadRequestException('Cancel the whole ticket to remove its last item.');
       }
-      const tax = { taxRateBp: order.rate ?? restaurant.taxRateBp, taxInclusive: order.inclusive ?? restaurant.taxInclusive };
-      const original = computeTotals(basket.gross, tax);
-      if (original.taxMinor !== order.tax || original.subtotalMinor !== order.subtotal || original.totalMinor !== order.total) {
+      const tax: TaxProfile = {
+        taxRateBp: order.rate ?? restaurant.taxRateBp,
+        taxInclusive: order.inclusive ?? restaurant.taxInclusive,
+        serviceChargeBp: order.serviceBp ?? 0,
+        municipalityFeeBp: order.municipalityBp ?? 0,
+        feesTaxable: order.feesTaxable ?? false,
+      };
+      const lines: BillLine[] = basket.map((entry) => ({ grossMinor: entry.gross, taxRateBp: entry.rate }));
+      const original = computeBill(lines, tax, order.discount);
+      if (original.taxMinor !== order.tax || original.subtotalMinor !== order.subtotal || original.totalMinor !== order.total ||
+          original.serviceChargeMinor !== order.service || original.municipalityFeeMinor !== order.municipality) {
         throw new BadRequestException('This ticket uses earlier tax settings and cannot be repriced safely.');
       }
-      const totals = computeTotals(basket.gross + (patch.quantity - line.quantity) * line.unit, tax);
+      const changedRate = addition ? addition.taxRateBp : basket.find((entry) => entry.id === itemId)?.rate;
+      const totals = computeBill([...lines, { grossMinor: (patch.quantity - line.quantity) * line.unit, taxRateBp: changedRate }], tax, order.discount);
       if (addition) {
         await this.insertLines(tx, user.restaurantId, orderId, [{ id: itemId, line: addition }]);
       } else if (patch.quantity === 0) {
@@ -409,11 +716,13 @@ export class OrdersService {
       const message = `${line.name}: ${line.quantity} → ${patch.quantity}. ${reason}`;
       await tx.query(
         `update orders set subtotal_minor = $2, tax_minor = $3, total_minor = $4,
+           service_charge_minor = $7, municipality_fee_minor = $8,
            correction_summary = concat_ws(chr(10), nullif(correction_summary, ''), $5::text),
            status = case when status = 'ready' and $6 then 'preparing' else status end,
            ready_at = case when status = 'ready' and $6 then null else ready_at end, updated_at = now()
          where id = $1`,
-        [orderId, totals.subtotalMinor, totals.taxMinor, totals.totalMinor, message, patch.quantity > line.quantity],
+        [orderId, totals.subtotalMinor, totals.taxMinor, totals.totalMinor, message, patch.quantity > line.quantity,
+          totals.serviceChargeMinor, totals.municipalityFeeMinor],
       );
       return message;
     });
@@ -446,10 +755,11 @@ export class OrdersService {
     }
   }
 
-  async recordPayment(user: AuthenticatedUser, orderId: string, method: string, expectedTotal: number) {
+  async recordPayment(user: AuthenticatedUser, orderId: string, method: string, expectedTotal: number, tipMinor: unknown = 0) {
     if (!isMethodSlug(method) || !Number.isInteger(expectedTotal) || expectedTotal <= 0) {
       throw new BadRequestException('Choose a payment method and confirm the ticket total.');
     }
+    if (!isMinor(tipMinor, expectedTotal)) throw new BadRequestException('Enter a tip up to the bill total.');
     await this.assertMethodsAllowed(user.restaurantId, [method]);
     await this.db.transaction(async (tx) => {
       const order = await tx.one<{ status: string; paid: number; total: number; sessionId: string | null }>(
@@ -462,7 +772,7 @@ export class OrdersService {
       if (order.total !== expectedTotal || !['accepted', 'preparing', 'ready', 'served'].includes(order.status)) {
         throw new BadRequestException('The ticket has changed. Check the current balance before recording payment.');
       }
-      await this.savePayment(tx, user, orderId, method, expectedTotal);
+      await this.savePayment(tx, user, orderId, method, expectedTotal, tipMinor);
     });
     return this.publishUpdate(user.restaurantId, orderId);
   }
@@ -471,15 +781,15 @@ export class OrdersService {
     return !!sessionId && !!await tx.one('select id from table_sessions where id = $1 and closed_at is not null', [sessionId]);
   }
 
-  private async savePayment(tx: QueryClient, user: AuthenticatedUser, orderId: string, method: string, amount: number) {
+  private async savePayment(tx: QueryClient, user: AuthenticatedUser, orderId: string, method: string, amount: number, tip = 0) {
     await tx.query(
-      'insert into payments (id, order_id, restaurant_id, method, amount_minor, received_by) values ($1, $2, $3, $4, $5, $6)',
-      [randomUUID(), orderId, user.restaurantId, method, amount, user.id],
+      'insert into payments (id, order_id, restaurant_id, method, amount_minor, received_by, tip_minor) values ($1, $2, $3, $4, $5, $6, $7)',
+      [randomUUID(), orderId, user.restaurantId, method, amount, user.id, tip],
     );
     await tx.query('update orders set paid_minor = paid_minor + $2, updated_at = now() where id = $1', [orderId, amount]);
     await this.audit.record({
       restaurantId: user.restaurantId, userId: user.id, action: 'order.payment.recorded',
-      entity: 'order', entityId: orderId, metadata: { method, amountMinor: amount },
+      entity: 'order', entityId: orderId, metadata: { method, amountMinor: amount, tipMinor: tip },
     }, tx);
   }
 
@@ -497,8 +807,8 @@ export class OrdersService {
       if (order.paid <= 0 || new Date(order.updatedAt).getTime() !== Date.parse(expectedUpdatedAt)) {
         throw new BadRequestException('The ticket changed. Check the current payment before reversing.');
       }
-      const payments = (await tx.query<{ id: string; method: string; amount: number }>(
-        `select p.id, p.method, p.amount_minor as amount from payments p where p.order_id = $1 and p.amount_minor > 0
+      const payments = (await tx.query<{ id: string; method: string; amount: number; tip: number }>(
+        `select p.id, p.method, p.amount_minor as amount, p.tip_minor as tip from payments p where p.order_id = $1 and p.amount_minor > 0
          and not exists (select 1 from payments r where r.order_id = p.order_id and r.amount_minor < 0
            and r.reference like concat('Reversal of ', p.id::text, ':%'))`, [orderId],
       )).rows;
@@ -507,12 +817,13 @@ export class OrdersService {
       }
       for (const payment of payments) {
         await tx.query(
-          `insert into payments (id, order_id, restaurant_id, method, amount_minor, received_by, reference)
-           values ($1, $2, $3, $4, $5, $6, $7)`,
-          [randomUUID(), orderId, user.restaurantId, payment.method, -payment.amount, user.id, `Reversal of ${payment.id}: ${note}`],
+          `insert into payments (id, order_id, restaurant_id, method, amount_minor, received_by, reference, tip_minor)
+           values ($1, $2, $3, $4, $5, $6, $7, $8)`,
+          [randomUUID(), orderId, user.restaurantId, payment.method, -payment.amount, user.id, `Reversal of ${payment.id}: ${note}`, -payment.tip],
         );
       }
       await tx.query('update orders set paid_minor = 0, updated_at = now() where id = $1', [orderId]);
+      await tx.query('update order_items set paid_at = null where order_id = $1', [orderId]);
       await this.audit.record({
         restaurantId: user.restaurantId, userId: user.id, action: 'order.payment.reversed',
         entity: 'order', entityId: orderId, metadata: { reason: note, amountMinor: order.paid },
@@ -689,7 +1000,7 @@ export class OrdersService {
     const items = await this.db.many<OrderItemRow>(
       `select id, menu_item_id as "menuItemId", name_snapshot as "name",
               unit_price_minor as "unitPriceMinor", quantity, line_total_minor as "lineTotalMinor",
-              note, status, prep_station as "prepStation", allergens_snapshot as "allergens"
+              note, status, prep_station as "prepStation", allergens_snapshot as "allergens", paid_at as "paidAt"
        from order_items where order_id = $1 order by created_at`,
       [orderId],
     );
@@ -770,7 +1081,7 @@ export class OrdersService {
     const items = await this.db.many<OrderItemRow & { orderId: string }>(
       `select id, order_id as "orderId", name_snapshot as name, quantity, note, status,
               unit_price_minor as "unitPriceMinor", line_total_minor as "lineTotalMinor", prep_station as "prepStation",
-              allergens_snapshot as "allergens"
+              allergens_snapshot as "allergens", paid_at as "paidAt"
        from order_items where order_id = any($1::uuid[])`,
       [orders.map((o) => o.id)],
     );
@@ -801,12 +1112,16 @@ export class OrdersService {
     if (!billable.length) return null;
     const subtotalMinor = billable.reduce((sum, t) => sum + t.subtotalMinor, 0);
     const taxMinor = billable.reduce((sum, t) => sum + t.taxMinor, 0);
+    const serviceChargeMinor = billable.reduce((sum, t) => sum + t.serviceChargeMinor, 0);
+    const municipalityFeeMinor = billable.reduce((sum, t) => sum + t.municipalityFeeMinor, 0);
     const totalMinor = billable.reduce((sum, t) => sum + t.totalMinor, 0);
     const paidMinor = billable.reduce((sum, t) => sum + t.paidMinor, 0);
     return {
       ticketCount: billable.length,
       subtotalMinor,
       taxMinor,
+      serviceChargeMinor,
+      municipalityFeeMinor,
       totalMinor,
       paidMinor,
       balanceDueMinor: Math.max(0, totalMinor - paidMinor),
@@ -870,12 +1185,19 @@ interface OrderRow {
   tableLabel: string | null;
   subtotalMinor: number;
   taxMinor: number;
+  serviceChargeMinor: number;
+  municipalityFeeMinor: number;
   totalMinor: number;
   paidMinor: number;
   correctionSummary: string | null;
   note: string | null;
   allergyRequest: string[];
   allergyNote: string | null;
+  tipMinor: number;
+  discountMinor: number;
+  discountReason: string | null;
+  pickupPhone: string | null;
+  scheduledFor: string | null;
   rejectionReason: string | null;
   clientRef: string;
   createdAt: string;
@@ -895,6 +1217,7 @@ interface OrderItemRow {
   lineTotalMinor: number;
   note: string | null;
   status: string;
+  paidAt?: string | null;
 }
 
 const ORDER_SELECT = `
@@ -912,12 +1235,19 @@ const ORDER_SELECT = `
          t.label as "tableLabel",
          o.subtotal_minor as "subtotalMinor",
          o.tax_minor as "taxMinor",
+         o.service_charge_minor as "serviceChargeMinor",
+         o.municipality_fee_minor as "municipalityFeeMinor",
          o.total_minor as "totalMinor",
          o.paid_minor as "paidMinor",
          o.correction_summary as "correctionSummary",
          o.note,
          o.allergy_request as "allergyRequest",
          o.allergy_note as "allergyNote",
+         o.tip_minor as "tipMinor",
+         o.discount_minor as "discountMinor",
+         o.discount_reason as "discountReason",
+         o.pickup_phone as "pickupPhone",
+         o.scheduled_for as "scheduledFor",
          o.rejection_reason as "rejectionReason",
          o.client_ref as "clientRef",
          o.created_at as "createdAt",

@@ -49,6 +49,8 @@ export function KitchenBoard() {
   const [printOrder, setPrintOrder] = useState<Order | null>(null);
   const [station, setStation] = useState("");
   const [menuStations, setMenuStations] = useState<string[]>([]);
+  const [autoPrint, setAutoPrint] = useState(false);
+  const [printQueue, setPrintQueue] = useState<string[]>([]);
   const now = useNow();
   const { orders, connected, ready, lastSyncAt, syncFailed, refresh, setOnCreated, setOnStatusChange } = useOrderStream(true);
   const queue = useMemo(() => orders.filter((order) => !station || order.items.some((item) => atStation(item, station)))
@@ -88,6 +90,21 @@ export function KitchenBoard() {
     // The station is selected per browser tab after hydration.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setStation(sessionStorage.getItem(stationStorageKey()) ?? "");
+    // Auto-print and its unprinted queue survive a reload or crash on this device.
+    setAutoPrint(localStorage.getItem(autoPrintKey()) === "on");
+    try {
+      setPrintQueue(JSON.parse(localStorage.getItem(printQueueKey()) ?? "[]"));
+    } catch {
+      localStorage.removeItem(printQueueKey());
+    }
+  }, []);
+
+  const updatePrintQueue = useCallback((update: (ids: string[]) => string[]) => {
+    setPrintQueue((current) => {
+      const next = update(current).slice(-50);
+      localStorage.setItem(printQueueKey(), JSON.stringify(next));
+      return next;
+    });
   }, []);
 
   useEffect(() => {
@@ -122,7 +139,11 @@ export function KitchenBoard() {
 
   useEffect(() => {
     setOnCreated((order) => {
-      if (audioUnlocked && order.items.some((item) => atStation(item, station))) playNewOrderSound();
+      if (!order.items.some((item) => atStation(item, station))) return;
+      if (audioUnlocked) playNewOrderSound();
+      if (autoPrint) {
+        updatePrintQueue((ids) => [...ids.filter((id) => id !== order.id && ordersRef.current.some((ticket) => ticket.id === id)), order.id]);
+      }
     });
     setOnStatusChange((order) => {
       if (!audioUnlocked || !order.items.some((item) => atStation(item, station))) return;
@@ -130,7 +151,7 @@ export function KitchenBoard() {
         playReadyBellSound();
       }
     });
-  }, [audioUnlocked, station, setOnCreated, setOnStatusChange]);
+  }, [audioUnlocked, autoPrint, station, setOnCreated, setOnStatusChange, updatePrintQueue]);
 
   async function bump(order: Order) {
     const token = getToken();
@@ -213,6 +234,22 @@ export function KitchenBoard() {
   }
 
   const finishPrinting = useCallback(() => setPrintOrder(null), []);
+  const waitingToPrint = autoPrint ? printQueue.filter((id) => queue.some((order) => order.id === id)) : [];
+  const autoId = printOrder ? undefined : waitingToPrint[0];
+  const autoSource = autoId ? queue.find((order) => order.id === autoId) : undefined;
+  const autoOrder = autoSource ? { ...autoSource, items: autoSource.items.filter((item) => atStation(item, station)) } : null;
+  const finishAutoPrint = useCallback(() => {
+    if (autoId) updatePrintQueue((ids) => ids.filter((id) => id !== autoId));
+  }, [autoId, updatePrintQueue]);
+  // All-day counts: what still has to be cooked across every open ticket at this station.
+  const allDay = new Map<string, number>();
+  for (const order of queue) {
+    if (!["new", "accepted", "preparing"].includes(order.status)) continue;
+    for (const item of order.items) {
+      if (item.status === "ready" || !atStation(item, station)) continue;
+      allDay.set(item.name, (allDay.get(item.name) ?? 0) + item.quantity);
+    }
+  }
 
   return (
     <div className="kitchen-grid min-h-screen bg-[var(--board)] p-4 text-[var(--ticket)] md:p-6">
@@ -239,6 +276,15 @@ export function KitchenBoard() {
           {!station && <button className="rounded-xl border border-[#c9b89a] px-3 py-2 text-xs uppercase tracking-widest" onClick={openRecentlyServed}>
             Recently served
           </button>}
+          <label className="flex min-h-10 items-center gap-2 rounded-xl border border-[#c9b89a] px-3 text-xs uppercase tracking-widest"
+            title="Prints each new ticket automatically. For silent printing, run the board in Chrome with --kiosk-printing.">
+            <input type="checkbox" checked={autoPrint} onChange={(event) => {
+              setAutoPrint(event.target.checked);
+              localStorage.setItem(autoPrintKey(), event.target.checked ? "on" : "off");
+              if (!event.target.checked) updatePrintQueue(() => []);
+            }} />
+            Auto-print new tickets
+          </label>
           <button
             className={`rounded-xl border px-3 py-2 text-xs uppercase tracking-widest transition ${
               audioUnlocked
@@ -258,6 +304,23 @@ export function KitchenBoard() {
           </button>
         </div>
       </header>
+      {waitingToPrint.length > 1 ? (
+        <p role="status" className="mb-3 rounded-xl bg-white/10 px-4 py-2 text-sm text-[#eadbc2]">
+          {waitingToPrint.length} tickets waiting to print.{" "}
+          <button type="button" className="font-semibold underline" onClick={() => updatePrintQueue(() => [])}>Skip queued prints</button>
+          {" "}— use Print KOT on a ticket to reprint it.
+        </p>
+      ) : null}
+      {allDay.size > 0 ? (
+        <details open className="mb-4 rounded-xl bg-white/5 px-4 py-2 text-sm">
+          <summary className="cursor-pointer text-xs font-semibold uppercase tracking-widest text-[#c9b89a]">All day</summary>
+          <p className="mt-1 leading-7">
+            {[...allDay].sort((a, b) => b[1] - a[1]).map(([name, count]) => (
+              <span key={name} className="mr-3 inline-block whitespace-nowrap"><strong className="text-lg">{count}×</strong> {name}</span>
+            ))}
+          </p>
+        </details>
+      ) : null}
       {actionError ? <p role="alert" className="mb-5 rounded-xl bg-[#f3d0c8] p-4 text-[var(--ink)]">{actionError}</p> : null}
       {stale ? (
         <p role="alert" className="mb-5 rounded-xl bg-[#fff4d6] p-4 text-[var(--ink)]">
@@ -309,6 +372,7 @@ export function KitchenBoard() {
                       {order.fulfillmentType === "takeaway" ? "TAKEAWAY" : `TABLE ${order.tableNumber ?? "—"}`} · #{order.orderNumber}
                     </p>
                     <p className="text-lg font-semibold">{order.customerLabel}</p>
+                    {order.scheduledFor ? <p className="text-sm font-semibold text-[var(--chili-dark)]">Pickup {new Date(order.scheduledFor).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</p> : null}
                   </div>
                   <span
                     className={`rounded-lg px-2 py-1 text-xs font-bold uppercase ${urgencyClass(
@@ -400,6 +464,15 @@ export function KitchenBoard() {
         </section>
       </div> : null}
       <ThermalPrintSheet order={printOrder} restaurant={restaurant} kind="kot" onDone={finishPrinting} />
+      {!printOrder && <ThermalPrintSheet order={autoOrder} restaurant={restaurant} kind="kot" onDone={finishAutoPrint} />}
     </div>
   );
+}
+
+function autoPrintKey() {
+  return `orderflow:auto-print:${getUser()?.restaurantId}`;
+}
+
+function printQueueKey() {
+  return `orderflow:print-queue:${getUser()?.restaurantId}`;
 }

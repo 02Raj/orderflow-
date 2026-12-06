@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { ReactNode, useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
+import { PinSwitchDialog } from "@/components/pin-switch";
 import { clearSession, getToken, getUser, openLocation, reloadWhenSignInChanges, SessionUser } from "@/lib/session";
 import { PAYMENTS_ENABLED } from "@/lib/payments";
 import { BillingStatus, Restaurant, VenueLocation } from "@/lib/types";
@@ -35,6 +36,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [locationError, setLocationError] = useState("");
   const [ready, setReady] = useState(false);
   const [tourOpen, setTourOpen] = useState(false);
+  const [pinOpen, setPinOpen] = useState(false);
   const [floorBell, setFloorBell] = useState(false);
   const moreDialog = useRef<HTMLDialogElement>(null);
   const { orders, setOnCreated, setOnStatusChange } = useOrderStream(true);
@@ -154,6 +156,9 @@ export function AppShell({ children }: { children: ReactNode }) {
               }}
             >
               Sign out
+            </button>
+            <button type="button" className="text-xs underline" onClick={() => setPinOpen(true)}>
+              Switch staff
             </button>
             <button
               type="button"
@@ -295,6 +300,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           ))}
         </nav>
       </dialog> : null}
+      {pinOpen && <PinSwitchDialog onClose={() => setPinOpen(false)} />}
     </div>
   );
 }

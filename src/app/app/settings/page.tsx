@@ -95,6 +95,9 @@ export default function SettingsPage() {
     const token = getToken();
     if (!token || !restaurant) return;
     const taxRateBp = Math.round(Number(rateInput) * 100);
+    const form = new FormData(e.currentTarget as HTMLFormElement);
+    const bp = (name: string) => Math.round(Number(form.get(name) || 0) * 100);
+    const text = (name: string) => String(form.get(name) ?? "").trim() || null;
     const updated = await api<Restaurant>("/restaurant", {
       method: "PATCH",
       token,
@@ -103,7 +106,17 @@ export default function SettingsPage() {
         phone: restaurant.phone,
         address: restaurant.address,
         taxRegion: restaurant.taxRegion || null,
-        taxRateBp: Number.isFinite(taxRateBp) ? Math.max(0, Math.min(5000, taxRateBp)) : restaurant.taxRateBp,
+        taxRateBp: Number.isFinite(taxRateBp) ? Math.max(0, Math.min(3000, taxRateBp)) : restaurant.taxRateBp,
+        serviceChargeBp: bp("serviceChargePct"),
+        serviceChargeLabel: text("serviceChargeLabel"),
+        municipalityFeeBp: bp("municipalityFeePct"),
+        feesTaxable: form.get("feesTaxable") === "on",
+        takeawayTaxRateBp: form.get("takeawayTaxPct") === "" ? null : bp("takeawayTaxPct"),
+        receiptHeader: text("receiptHeader"),
+        receiptFooter: text("receiptFooter"),
+        tipsEnabled: form.get("tipsEnabled") === "on",
+        paymentLinkUrl: text("paymentLinkUrl"),
+        googleReviewUrl: text("googleReviewUrl"),
         taxInclusive: restaurant.taxInclusive,
         taxNumber: restaurant.taxNumber || null,
         taxLabel: restaurant.taxLabel,
@@ -360,6 +373,63 @@ export default function SettingsPage() {
                 </span>
               </span>
             </label>
+            <fieldset className="mt-5 space-y-3 border-t border-[var(--rule)] pt-4">
+              <legend className="pt-4 text-sm font-semibold">Fees and mixed rates</legend>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="block text-sm">Service charge (%)
+                  <input className="field mt-1" name="serviceChargePct" type="number" min={0} max={30} step={0.01}
+                    defaultValue={(restaurant.serviceChargeBp ?? 0) / 100} />
+                </label>
+                <label className="block text-sm">Service charge name
+                  <input className="field mt-1" name="serviceChargeLabel" maxLength={40} placeholder="Service charge"
+                    defaultValue={restaurant.serviceChargeLabel ?? ""} />
+                </label>
+                <label className="block text-sm">Municipality fee (%)
+                  <input className="field mt-1" name="municipalityFeePct" type="number" min={0} max={30} step={0.01}
+                    defaultValue={(restaurant.municipalityFeeBp ?? 0) / 100} />
+                  <span className="mt-1 block text-xs text-[var(--ink-soft)]">Dubai venues: usually 7%. Leave 0 elsewhere.</span>
+                </label>
+                <label className="block text-sm">Takeaway rate for reduced items (%)
+                  <input className="field mt-1" name="takeawayTaxPct" type="number" min={0} max={30} step={0.01} placeholder="Same as dine-in"
+                    defaultValue={restaurant.takeawayTaxRateBp == null ? "" : restaurant.takeawayTaxRateBp / 100} />
+                  <span className="mt-1 block text-xs text-[var(--ink-soft)]">UK cold takeaway food: 0%. Mark those dishes &ldquo;reduced&rdquo; on the menu.</span>
+                </label>
+              </div>
+              <label className="flex items-start gap-2 text-sm">
+                <input type="checkbox" name="feesTaxable" className="mt-1" defaultChecked={restaurant.feesTaxable ?? false} />
+                <span>
+                  Charge {restaurant.taxLabel} on service charge and fees
+                  <span className="block text-xs text-[var(--ink-soft)]">
+                    On for UAE and for compulsory service charges. Off for an optional UK service charge. Check with your accountant.
+                  </span>
+                </span>
+              </label>
+              <p className="text-xs text-[var(--ink-soft)]">Service charge applies to table orders only, on the net food total.</p>
+            </fieldset>
+            <fieldset className="mt-5 space-y-3 border-t border-[var(--rule)] pt-4">
+              <legend className="pt-4 text-sm font-semibold">Receipt</legend>
+              <label className="block text-sm">Receipt header
+                <textarea className="field mt-1" name="receiptHeader" rows={2} maxLength={300} defaultValue={restaurant.receiptHeader ?? ""} />
+              </label>
+              <label className="block text-sm">Receipt footer
+                <textarea className="field mt-1" name="receiptFooter" rows={2} maxLength={300} placeholder="Thank you!" defaultValue={restaurant.receiptFooter ?? ""} />
+              </label>
+              <label className="flex items-start gap-2 text-sm">
+                <input type="checkbox" name="tipsEnabled" className="mt-1" defaultChecked={restaurant.tipsEnabled ?? true} />
+                <span>Offer tips (10/15/18/20% or custom) at checkout and when settling bills</span>
+              </label>
+              <label className="block text-sm">Online payment link for pickup (optional)
+                <input className="field mt-1" name="paymentLinkUrl" type="url" maxLength={300} placeholder="https://…"
+                  defaultValue={restaurant.paymentLinkUrl ?? ""} />
+                <span className="mt-1 block text-xs text-[var(--ink-soft)]">e.g. your Stripe, Square or SumUp payment link. Shown as &ldquo;Pay online&rdquo; after a pickup order.</span>
+              </label>
+              <label className="block text-sm">Google review link (optional)
+                <input className="field mt-1" name="googleReviewUrl" type="url" maxLength={300} placeholder="https://g.page/r/…/review"
+                  defaultValue={restaurant.googleReviewUrl ?? ""} />
+                <span className="mt-1 block text-xs text-[var(--ink-soft)]">After their order is served, guests can rate the visit. Every guest sees this link, as Google&rsquo;s rules require. Low ratings also send you private feedback.</span>
+              </label>
+              <p className="text-xs text-[var(--ink-soft)]">Bills print &ldquo;TAX INVOICE&rdquo; and your tax number once a tax number is saved.</p>
+            </fieldset>
             {preview ? (
               <p className="mt-4 rounded-xl bg-[var(--paper)] px-3 py-2 text-xs leading-5 text-[var(--ink-soft)]">
                 {taxGuestHint(restaurant.taxInclusive, restaurant.taxLabel, restaurant.taxRateBp)}{" "}

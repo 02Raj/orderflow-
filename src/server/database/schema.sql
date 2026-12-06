@@ -305,3 +305,64 @@ alter table order_items add column if not exists allergens_snapshot text[];
 -- Guest allergy request, kept separate from the free-text kitchen note.
 alter table orders add column if not exists allergy_request text[] not null default '{}';
 alter table orders add column if not exists allergy_note text;
+
+-- Fees, mixed tax rates and receipt compliance. Snapshots keep historic orders repriceable;
+-- null snapshots (orders before this change) mean no fees and the order-level tax rate.
+alter table restaurants add column if not exists municipality_fee_bp integer not null default 0;
+alter table restaurants add column if not exists service_charge_label text;
+alter table restaurants add column if not exists fees_taxable boolean not null default false;
+alter table restaurants add column if not exists takeaway_tax_rate_bp integer;
+alter table menu_items add column if not exists tax_rate_bp integer;
+alter table menu_items add column if not exists tax_category text not null default 'standard';
+alter table order_items add column if not exists tax_rate_bp integer;
+alter table orders add column if not exists service_charge_minor integer not null default 0;
+alter table orders add column if not exists municipality_fee_minor integer not null default 0;
+alter table orders add column if not exists service_charge_bp_snapshot integer;
+alter table orders add column if not exists municipality_fee_bp_snapshot integer;
+alter table orders add column if not exists fees_taxable_snapshot boolean;
+
+-- Tips, discounts, split settlement, table transfer, guest assistance and pickup details.
+-- orders.tip_minor is the tip the guest chose when ordering; payments.tip_minor is the tip actually collected.
+alter table restaurants add column if not exists tips_enabled boolean not null default true;
+alter table restaurants add column if not exists payment_link_url text;
+alter table orders add column if not exists tip_minor integer not null default 0;
+alter table payments add column if not exists tip_minor integer not null default 0;
+alter table orders add column if not exists discount_minor integer not null default 0;
+alter table orders add column if not exists discount_reason text;
+alter table order_items add column if not exists paid_at timestamptz;
+alter table orders add column if not exists pickup_phone text;
+alter table orders add column if not exists scheduled_for timestamptz;
+alter table dining_tables add column if not exists assistance_requested_at timestamptz;
+alter table dining_tables add column if not exists assistance_kind text;
+
+-- Quick staff switching on shared tablets. PINs are stored as a keyed hash, unique per venue.
+-- The legacy plain staff_pin column is left untouched and unused.
+alter table users add column if not exists staff_pin_hash text;
+create unique index if not exists users_staff_pin_idx on users (restaurant_id, staff_pin_hash) where staff_pin_hash is not null;
+
+-- End-of-day cash drawer count for the Z-report (one per venue per business date).
+create table if not exists cash_drawer_counts (
+  restaurant_id uuid not null references restaurants (id) on delete cascade,
+  business_date date not null,
+  opening_float_minor integer not null default 0,
+  counted_cash_minor integer,
+  note text,
+  counted_by uuid references users (id),
+  updated_at timestamptz not null default now(),
+  primary key (restaurant_id, business_date)
+);
+alter table cash_drawer_counts enable row level security;
+
+-- Checkout upsell suggestions and post-meal feedback.
+alter table menu_items add column if not exists is_upsell boolean not null default false;
+alter table restaurants add column if not exists google_review_url text;
+create table if not exists guest_feedback (
+  id uuid primary key,
+  restaurant_id uuid not null references restaurants (id) on delete cascade,
+  order_id uuid not null unique references orders (id) on delete cascade,
+  rating integer not null check (rating between 1 and 5),
+  comment text,
+  created_at timestamptz not null default now()
+);
+create index if not exists guest_feedback_restaurant_idx on guest_feedback (restaurant_id, created_at desc);
+alter table guest_feedback enable row level security;

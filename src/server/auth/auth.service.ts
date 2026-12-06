@@ -4,6 +4,7 @@ import { DatabaseService, type QueryClient } from '../database/database.service'
 import { AuthenticatedUser, Role } from '../common/types';
 import { AuditService } from '../audit/audit.service';
 import { resolveRegion } from './tax-regions';
+import { isStaffPin, staffPinHash } from './pin';
 import { COUNTRY_PRESETS, CountryPreset, presetWithRegions, resolvePreset } from './country-presets';
 import { BadRequestException, ForbiddenException, HttpError, NotFoundException, UnauthorizedException } from '../errors';
 import { Jwt, type VenueSession } from '../jwt';
@@ -278,10 +279,50 @@ export class AuthService {
 
   async listStaff(restaurantId: string) {
     return this.db.many(
-      `select id, email, full_name as "fullName", role, is_active as "isActive"
+      `select id, email, full_name as "fullName", role, is_active as "isActive", staff_pin_hash is not null as "hasPin"
        from users where restaurant_id = $1 order by created_at`,
       [restaurantId],
     );
+  }
+
+  /** Owners can set any PIN; managers can set PINs for everyone except owners. null removes the PIN. */
+  async setStaffPin(actor: AuthenticatedUser, id: string, pin: unknown) {
+    if (!/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(id) || (pin !== null && !isStaffPin(pin))) {
+      throw new BadRequestException('Enter a 4-digit PIN.');
+    }
+    const target = await this.db.one<{ role: Role }>('select role from users where id = $1 and restaurant_id = $2', [id, actor.restaurantId]);
+    if (!target) throw new NotFoundException('Staff account not found.');
+    if (target.role === 'owner' && actor.role !== 'owner') throw new ForbiddenException('Only the owner can set an owner PIN.');
+    try {
+      await this.db.query('update users set staff_pin_hash = $3 where id = $1 and restaurant_id = $2',
+        [id, actor.restaurantId, pin === null ? null : staffPinHash(actor.restaurantId, pin)]);
+    } catch (error) {
+      if ((error as { code?: string }).code === '23505' || /unique|duplicate/i.test(String((error as Error).message))) {
+        throw new BadRequestException('That PIN is already used by someone here. Choose another.');
+      }
+      throw error;
+    }
+    await this.audit.record({
+      restaurantId: actor.restaurantId, userId: actor.id, action: pin === null ? 'staff.pin_removed' : 'staff.pin_set', entity: 'user', entityId: id,
+    });
+    return { ok: true };
+  }
+
+  /** Switches a signed-in shared device to another active team member at the same venue. */
+  async switchByPin(actor: AuthenticatedUser, pin: unknown) {
+    if (!isStaffPin(pin)) throw new BadRequestException('Enter a 4-digit PIN.');
+    const user = await this.db.one<UserRow>(
+      'select * from users where restaurant_id = $1 and staff_pin_hash = $2 and is_active',
+      [actor.restaurantId, staffPinHash(actor.restaurantId, pin)],
+    );
+    if (!user) throw new UnauthorizedException('PIN not recognised.');
+    await this.audit.record({
+      restaurantId: actor.restaurantId, userId: user.id, action: 'staff.pin_switch', entity: 'user', entityId: user.id,
+      metadata: { from: actor.id },
+    });
+    return this.issueToken({
+      id: user.id, restaurantId: user.restaurant_id, email: user.email, fullName: user.full_name, role: user.role,
+    }, user.session_version);
   }
 
   async changePassword(actor: AuthenticatedUser, currentPassword: string, newPassword: string) {

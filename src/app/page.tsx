@@ -107,34 +107,56 @@ const roleCards: { icon: ReactNode; role: string; headline: string; copy: string
   },
 ];
 
+// Competitor prices are as listed on each vendor's own pricing page (checked December 2026). Re-check before changing copy.
 const comparisonRows = [
   {
     label: "OrderNFlow",
     pricing: `US$${BILLING_PRICES.monthly.amount}/month per location`,
-    workflow: "Table QR, waiter orders, pickup and a kitchen screen in your browser. Keep your current payment setup.",
-    tags: ["0% commission", "Any browser", "No per-screen fees"],
+    workflow: "Table QR, waiter orders, pickup and a kitchen screen in any browser. Keep your current card terminal and payment provider.",
+    tags: ["0% commission", "Any browser", "No per-screen fees", "No contract"],
     highlight: true,
   },
   {
-    label: "Fresh KDS",
-    pricing: "Essentials from US$20/month per screen",
-    workflow: "Kitchen display app for iOS and Android that connects to supported ordering systems.",
-    tags: ["Priced per screen", "iOS & Android app"],
-    source: "https://www.fresh.technology/",
+    label: "Toast (US)",
+    pricing: "Point of Sale plan US$69/month, or US$0 with higher pay-as-you-go card rates",
+    workflow: "Full restaurant POS with Toast hardware and Toast payment processing.",
+    tags: ["POS + payments", "Toast hardware"],
+    source: "https://pos.toasttab.com/pricing",
+  },
+  {
+    label: "Square for Restaurants (US/UK/AU)",
+    pricing: "Free plan available. Kitchen display priced separately on paid plans.",
+    workflow: "Restaurant POS and payment processing, with kitchen displays on supported plans and devices.",
+    tags: ["POS + payments", "KDS on paid plans"],
+    source: "https://squareup.com/us/en/point-of-sale/restaurants/pricing",
+  },
+  {
+    label: "SumUp POS Pro (UK/EU)",
+    pricing: "From £49/month excl. VAT",
+    workflow: "Point of sale tied to SumUp card readers and SumUp payments.",
+    tags: ["POS + payments", "SumUp readers"],
+    source: "https://sumup.com/en-gb/point-of-sale-overview/pos-pro/pricing",
+  },
+  {
+    label: "Lightspeed Restaurant (UK/EU)",
+    pricing: "Paid plans. See Lightspeed for current UK pricing and contract terms.",
+    workflow: "Full restaurant POS with table management, typically set up with Lightspeed Payments.",
+    tags: ["Full POS", "Sales-led setup"],
+    source: "https://www.lightspeedhq.com/uk/pos/restaurant/pricing/",
+  },
+  {
+    label: "Foodics (UAE/GCC)",
+    pricing: "Starter from AED 199/month, billed annually. Hardware quoted separately.",
+    workflow: "Cloud POS for GCC restaurants with an iPad-based setup and add-on modules.",
+    tags: ["Annual billing", "Hardware quote"],
+    source: "https://www.foodics.com/foodics-pricing-uae/",
   },
   {
     label: "GloriaFood",
     pricing: "Free ordering plan, optional paid features",
-    workflow: "Dine-in QR, pickup and delivery ordering with a website widget.",
-    tags: ["Free plan", "Website widget"],
+    workflow: "Online ordering widget. Switching to OrderNFlow? Paste your menu text and go live the same day, with no lock-in.",
+    tags: ["Free plan", "Easy switch to OrderNFlow"],
     source: "https://www.gloriafood.com/pricing",
-  },
-  {
-    label: "Square for Restaurants",
-    pricing: "US Free plan available. Square KDS is priced separately on paid plans.",
-    workflow: "Restaurant POS and payment processing, with kitchen displays on supported plans and devices.",
-    tags: ["POS + payments", "KDS on paid plans"],
-    source: "https://squareup.com/us/en/point-of-sale/restaurants/pricing",
   },
 ];
 
@@ -413,7 +435,7 @@ export default function HomePage() {
               center
               eyebrow="Choose the right setup for your venue"
               title="Compare restaurant ordering tools"
-              copy="How a browser-based ordering and kitchen setup compares with a standalone kitchen display, online ordering, and a full POS."
+              copy="How a browser-based ordering and kitchen setup compares with the POS systems cafés use in the US, UK, Europe, Australia and the UAE."
             />
 
             <div className="mt-10 overflow-hidden rounded-2xl border border-[var(--rule)] bg-[var(--ticket)] shadow-[var(--shadow-sm)]">

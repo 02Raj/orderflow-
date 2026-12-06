@@ -6,6 +6,7 @@ import { DatabaseService } from '../database/database.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthenticatedUser } from '../common/types';
 import { normalizeAllergens, normalizeDietary } from '../../lib/allergens';
+import { TAX_CATEGORIES, type TaxCategory } from '../../lib/tax';
 
 export interface MenuCategory {
   id: string;
@@ -34,6 +35,9 @@ export interface MenuItem {
   allergens: string[];
   dietary: string[];
   allergensConfirmed: boolean;
+  taxRateBp: number | null;
+  taxCategory: TaxCategory;
+  isUpsell: boolean;
   modifiers: MenuModifier[];
   modifierGroups?: ModifierGroup[];
 }
@@ -136,7 +140,8 @@ export class MenuService {
         `select id, category_id as "categoryId", name, description, price_minor as "priceMinor",
                 is_available as "isAvailable", unavailable_reason as "unavailableReason",
                 sort_order as "sortOrder", image_url as "imageUrl", prep_station as "prepStation",
-                allergens, dietary, allergens_confirmed_at is not null as "allergensConfirmed"
+                allergens, dietary, allergens_confirmed_at is not null as "allergensConfirmed",
+                tax_rate_bp as "taxRateBp", tax_category as "taxCategory", is_upsell as "isUpsell"
          from menu_items
          where restaurant_id = $1 and archived_at is null order by sort_order, name`,
         [restaurantId],
@@ -310,7 +315,8 @@ export class MenuService {
     patch: Partial<
       Pick<
         MenuItem,
-        'name' | 'priceMinor' | 'categoryId' | 'isAvailable' | 'sortOrder' | 'description' | 'imageUrl' | 'prepStation'
+        'name' | 'priceMinor' | 'categoryId' | 'isAvailable' | 'sortOrder' | 'description' | 'imageUrl' | 'prepStation' |
+        'taxRateBp' | 'taxCategory' | 'isUpsell'
       >
     > & { unavailableReason?: string | null },
   ) {
@@ -340,10 +346,20 @@ export class MenuService {
       description: 'description',
       imageUrl: 'image_url',
       prepStation: 'prep_station',
+      taxRateBp: 'tax_rate_bp',
+      taxCategory: 'tax_category',
+      isUpsell: 'is_upsell',
     };
     for (const [key, value] of Object.entries(patch)) {
       const column = columns[key];
       if (!column || value === undefined) continue;
+      if (key === 'taxRateBp' && value !== null && (!Number.isInteger(value) || (value as number) < 0 || (value as number) > 3000)) {
+        throw new BadRequestException('Enter an item tax rate between 0% and 30%, or use the venue rate.');
+      }
+      if (key === 'isUpsell' && typeof value !== 'boolean') throw new BadRequestException('Invalid upsell setting.');
+      if (key === 'taxCategory' && !TAX_CATEGORIES.includes(value as TaxCategory)) {
+        throw new BadRequestException('Choose a standard, reduced or zero tax category.');
+      }
       if (key === 'prepStation' && value !== null && (typeof value !== 'string' || value.trim().length > 40)) {
         throw new BadRequestException('Enter a station name of up to 40 characters.');
       }
@@ -451,7 +467,8 @@ export class MenuService {
       `select id, category_id as "categoryId", name, description, price_minor as "priceMinor",
               is_available as "isAvailable", unavailable_reason as "unavailableReason",
               sort_order as "sortOrder", image_url as "imageUrl", prep_station as "prepStation",
-                allergens, dietary, allergens_confirmed_at is not null as "allergensConfirmed"
+                allergens, dietary, allergens_confirmed_at is not null as "allergensConfirmed",
+                tax_rate_bp as "taxRateBp", tax_category as "taxCategory", is_upsell as "isUpsell"
        from menu_items where id = $1 and restaurant_id = $2`,
       [id, restaurantId],
     );

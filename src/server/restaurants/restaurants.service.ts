@@ -19,6 +19,16 @@ export interface Restaurant {
   taxInclusive: boolean;
   taxRegion: string | null;
   taxNumber: string | null;
+  serviceChargeBp: number;
+  serviceChargeLabel: string | null;
+  municipalityFeeBp: number;
+  feesTaxable: boolean;
+  takeawayTaxRateBp: number | null;
+  receiptHeader: string | null;
+  receiptFooter: string | null;
+  tipsEnabled: boolean;
+  paymentLinkUrl: string | null;
+  googleReviewUrl: string | null;
   phone: string | null;
   address: string | null;
   orderingPaused: boolean;
@@ -44,6 +54,16 @@ const SELECT = `
          tax_inclusive as "taxInclusive",
          tax_region as "taxRegion",
          tax_number as "taxNumber",
+         service_charge_bp as "serviceChargeBp",
+         service_charge_label as "serviceChargeLabel",
+         municipality_fee_bp as "municipalityFeeBp",
+         fees_taxable as "feesTaxable",
+         takeaway_tax_rate_bp as "takeawayTaxRateBp",
+         receipt_header as "receiptHeader",
+         receipt_footer as "receiptFooter",
+         tips_enabled as "tipsEnabled",
+         payment_link_url as "paymentLinkUrl",
+         google_review_url as "googleReviewUrl",
          phone,
          address,
          ordering_paused as "orderingPaused",
@@ -134,6 +154,16 @@ export class RestaurantsService {
       taxInclusive: 'tax_inclusive',
       taxRegion: 'tax_region',
       taxNumber: 'tax_number',
+      serviceChargeBp: 'service_charge_bp',
+      serviceChargeLabel: 'service_charge_label',
+      municipalityFeeBp: 'municipality_fee_bp',
+      feesTaxable: 'fees_taxable',
+      takeawayTaxRateBp: 'takeaway_tax_rate_bp',
+      receiptHeader: 'receipt_header',
+      receiptFooter: 'receipt_footer',
+      tipsEnabled: 'tips_enabled',
+      paymentLinkUrl: 'payment_link_url',
+      googleReviewUrl: 'google_review_url',
       phone: 'phone',
       address: 'address',
       orderingPaused: 'ordering_paused',
@@ -148,7 +178,22 @@ export class RestaurantsService {
     for (const [key, value] of Object.entries(patch)) {
       const column = columns[key];
       if (!column || value === undefined) continue;
-      if (key === 'pickupEnabled' && typeof value !== 'boolean') throw new BadRequestException('Invalid pickup setting');
+      if ((key === 'paymentLinkUrl' || key === 'googleReviewUrl') && value !== null && value !== '' &&
+          (typeof value !== 'string' || value.length > 300 || !/^https:\/\/[^\s]+$/.test(value.trim()))) {
+        throw new BadRequestException('Enter a link starting with https://');
+      }
+      if ((key === 'pickupEnabled' || key === 'feesTaxable' || key === 'taxInclusive' || key === 'tipsEnabled') && typeof value !== 'boolean') {
+        throw new BadRequestException('Invalid setting');
+      }
+      if ((key === 'serviceChargeBp' || key === 'municipalityFeeBp' || key === 'taxRateBp' ||
+          (key === 'takeawayTaxRateBp' && value !== null)) &&
+          (!Number.isInteger(value) || (value as number) < 0 || (value as number) > 3000)) {
+        throw new BadRequestException('Enter a rate between 0% and 30%.');
+      }
+      if (['taxNumber', 'serviceChargeLabel', 'receiptHeader', 'receiptFooter'].includes(key) && value !== null &&
+          (typeof value !== 'string' || value.length > (key === 'taxNumber' || key === 'serviceChargeLabel' ? 40 : 300))) {
+        throw new BadRequestException('That text is too long.');
+      }
       if (key === 'orderingSchedule' && value !== null && !isOrderingSchedule(value)) {
         throw new BadRequestException('Enter valid opening and closing times and closure dates. Use midnight to midnight for an all-day window.');
       }
@@ -156,7 +201,9 @@ export class RestaurantsService {
           (typeof value !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(value))) {
         throw new BadRequestException('Opening and closing times must use HH:mm');
       }
-      values.push(key === 'orderingSchedule' && value !== null ? JSON.stringify(value) : value);
+      const text = typeof value === 'string' && key !== 'orderingSchedule' ? value.trim() : value;
+      values.push(key === 'orderingSchedule' && value !== null ? JSON.stringify(value)
+        : ['taxNumber', 'serviceChargeLabel', 'receiptHeader', 'receiptFooter', 'paymentLinkUrl', 'googleReviewUrl'].includes(key) ? text || null : text);
       updates.push(`${column} = $${values.length}`);
     }
 

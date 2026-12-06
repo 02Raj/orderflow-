@@ -34,6 +34,9 @@ const EXISTING_SERVICE_WRITES = [
   ['POST', '/orders/:id/payment/reversal'],
   ['POST', '/orders/:id/acknowledge-corrections'],
   ['POST', '/orders/table-bills/:id/close'],
+  ['POST', '/orders/table-bills/:id/payments'],
+  ['POST', '/orders/table-bills/:id/move'],
+  ['DELETE', '/tables/:id/assistance'],
 ];
 
 function isPublic(method: string, path: string) {
@@ -283,6 +286,20 @@ export async function dispatch(request: NextRequest, segments: string[]): Promis
       return json(await svc.auth.listStaff(user!.restaurantId));
     }
 
+    const staffPin = match(path, '/auth/staff/:id/pin');
+    if (method === 'PUT' && staffPin) {
+      assertRole(user!, 'manager');
+      const body = await readJson<{ pin?: unknown }>(request);
+      return json(await svc.auth.setStaffPin(user!, staffPin.id, body?.pin ?? null));
+    }
+
+    if (method === 'POST' && path === '/auth/pin-switch') {
+      throttle(`pin-switch:${user!.restaurantId}`, 10, 60);
+      throttle(clientKey(request, 'pin-switch'), 10, 60);
+      const body = await readJson<{ pin?: unknown }>(request);
+      return json(await svc.auth.switchByPin(user!, body?.pin));
+    }
+
     const staffStatus = match(path, '/auth/staff/:id/status');
     if (method === 'PATCH' && staffStatus) {
       assertRole(user!, 'owner');
@@ -433,6 +450,10 @@ export async function dispatch(request: NextRequest, segments: string[]): Promis
       return json(await svc.menu.importFromText(user!, body.text, body.replace ?? false));
     }
 
+    if (method === 'GET' && path === '/tables/status') {
+      return json(await svc.tables.status(user!.restaurantId));
+    }
+
     if (method === 'GET' && path === '/tables') {
       return json(await svc.tables.list(user!.restaurantId));
     }
@@ -511,8 +532,28 @@ export async function dispatch(request: NextRequest, segments: string[]): Promis
     const tableBill = match(path, '/orders/table-bills/:id/close');
     if (method === 'POST' && tableBill) {
       assertRole(user!, 'staff');
-      const body = await readJson<{ version: string; method: string | null; split?: unknown }>(request);
-      return json(await svc.orders.closeTableBill(user!, tableBill.id, body?.version, body?.method, body?.split));
+      const body = await readJson<{ version: string; method: string | null; split?: unknown; tipMinor?: unknown }>(request);
+      return json(await svc.orders.closeTableBill(user!, tableBill.id, body?.version, body?.method, body?.split, body?.tipMinor ?? 0));
+    }
+
+    const tableBillPayment = match(path, '/orders/table-bills/:id/payments');
+    if (method === 'POST' && tableBillPayment) {
+      assertRole(user!, 'staff');
+      const body = await readJson<Parameters<typeof svc.orders.payTableBill>[2]>(request);
+      return json(await svc.orders.payTableBill(user!, tableBillPayment.id, body ?? {}));
+    }
+
+    const tableBillMove = match(path, '/orders/table-bills/:id/move');
+    if (method === 'POST' && tableBillMove) {
+      assertRole(user!, 'staff');
+      const body = await readJson<{ tableId?: unknown }>(request);
+      return json(await svc.orders.moveTableBill(user!, tableBillMove.id, body?.tableId));
+    }
+
+    const assistance = match(path, '/tables/:id/assistance');
+    if (method === 'DELETE' && assistance) {
+      assertRole(user!, 'staff');
+      return json(await svc.orders.clearAssistance(user!, assistance.id));
     }
 
     if (method === 'POST' && path === '/orders') {
@@ -562,8 +603,15 @@ export async function dispatch(request: NextRequest, segments: string[]): Promis
     const payment = match(path, '/orders/:id/payment');
     if (method === 'POST' && payment) {
       assertRole(user!, 'staff');
-      const body = await readJson<{ method: string; expectedTotal: number }>(request);
-      return json(await svc.orders.recordPayment(user!, payment.id, body?.method, body?.expectedTotal));
+      const body = await readJson<{ method: string; expectedTotal: number; tipMinor?: unknown }>(request);
+      return json(await svc.orders.recordPayment(user!, payment.id, body?.method, body?.expectedTotal, body?.tipMinor ?? 0));
+    }
+
+    const discount = match(path, '/orders/:id/discount');
+    if (method === 'POST' && discount) {
+      assertRole(user!, 'manager');
+      const body = await readJson<{ amountMinor?: unknown; percentBp?: unknown; reason?: unknown }>(request);
+      return json(await svc.orders.setDiscount(user!, discount.id, body ?? {}));
     }
 
     const reversal = match(path, '/orders/:id/payment/reversal');
@@ -596,6 +644,34 @@ export async function dispatch(request: NextRequest, segments: string[]): Promis
       if (!table) throw new NotFoundException('This QR code is not active');
       const bill = await svc.orders.getOpenTableBillForGuest(table.restaurantId, table.tableId, keyHash);
       return NextResponse.json(bill, { headers: { 'Cache-Control': 'private, no-store' } });
+    }
+
+    const feedbackRoute = method === 'POST'
+      ? match(path, '/public/venues/:slug/tables/:token/orders/:orderId/feedback') ?? match(path, '/public/venues/:slug/pickup/orders/:orderId/feedback')
+      : null;
+    if (feedbackRoute) {
+      throttle(clientKey(request, 'feedback'), 5, 600);
+      if (!/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(feedbackRoute.orderId)) throw new NotFoundException('Order not found');
+      const table = feedbackRoute.token ? await svc.tables.findByToken(feedbackRoute.slug, feedbackRoute.token) : null;
+      if (feedbackRoute.token && !table) throw new NotFoundException('This QR code is not active');
+      const restaurant = table ? await svc.restaurants.findById(table.restaurantId) : await svc.restaurants.findBySlug(feedbackRoute.slug);
+      const order = await svc.orders.findById(restaurant.id, feedbackRoute.orderId);
+      if (order.tableId !== (table?.tableId ?? null) || (!table && (order.fulfillmentType !== 'takeaway' || order.channel !== 'qr'))) {
+        throw new NotFoundException('Order not found');
+      }
+      const body = await readJson<{ rating?: unknown; comment?: unknown }>(request);
+      return json(await svc.orders.saveFeedback(restaurant.id, order.id, body?.rating, body?.comment));
+    }
+
+    const assistRoute = method === 'POST' ? match(path, '/public/venues/:slug/tables/:token/assistance') : null;
+    if (assistRoute) {
+      const table = await svc.tables.findByToken(assistRoute.slug, assistRoute.token);
+      if (!table) throw new NotFoundException('This QR code is not active');
+      // One alert per table every 2 minutes, and a per-device cap, so the button cannot be used to spam staff.
+      throttle(`assist:${table.tableId}`, 1, 120);
+      throttle(clientKey(request, 'assist'), 6, 600);
+      const body = await readJson<{ kind?: unknown }>(request);
+      return json(await svc.orders.requestAssistance(table.restaurantId, table.tableId, body?.kind));
     }
 
     const suffix = method === 'POST' ? '/orders' : '';
@@ -631,6 +707,9 @@ export async function dispatch(request: NextRequest, segments: string[]): Promis
           note?: string;
           allergyRequest?: unknown;
           allergyNote?: unknown;
+          tipMinor?: unknown;
+          pickupPhone?: unknown;
+          scheduledFor?: unknown;
           expectedTotalMinor?: number;
           lines: { menuItemId: string; quantity: number; note?: string; modifierIds?: string[]; expectedUnitPriceMinor?: number }[];
         }>(request);
@@ -648,6 +727,9 @@ export async function dispatch(request: NextRequest, segments: string[]): Promis
           note: body.note,
           allergyRequest: body.allergyRequest,
           allergyNote: body.allergyNote,
+          tipMinor: body.tipMinor,
+          pickupPhone: pickup ? body.pickupPhone : undefined,
+          scheduledFor: pickup ? body.scheduledFor : undefined,
           lines: body.lines,
           expectedTotalMinor: body.expectedTotalMinor,
         }, async () => {
@@ -676,6 +758,14 @@ export async function dispatch(request: NextRequest, segments: string[]): Promis
           taxLabel: restaurant.taxLabel,
           taxInclusive: restaurant.taxInclusive,
           taxRateBp: restaurant.taxRateBp,
+          takeawayTaxRateBp: restaurant.takeawayTaxRateBp,
+          serviceChargeBp: restaurant.serviceChargeBp,
+          serviceChargeLabel: restaurant.serviceChargeLabel,
+          municipalityFeeBp: restaurant.municipalityFeeBp,
+          feesTaxable: restaurant.feesTaxable,
+          tipsEnabled: restaurant.tipsEnabled,
+          paymentLinkUrl: pickup ? restaurant.paymentLinkUrl : null,
+          googleReviewUrl: restaurant.googleReviewUrl,
           pickupEstimateMinutes: pickup ? restaurant.kitchenTargetMinutes : null,
         },
         table: table ? {
@@ -688,6 +778,22 @@ export async function dispatch(request: NextRequest, segments: string[]): Promis
           ? 'Digital ordering is unavailable right now.' : 'QR ordering is closed right now. Please order with a team member.',
         menu,
       });
+    }
+
+    if (method === 'GET' && path === '/reports/feedback') {
+      assertRole(user!, 'manager');
+      return json(await svc.reports.feedback(user!.restaurantId));
+    }
+
+    if (method === 'GET' && path === '/reports/z') {
+      assertRole(user!, 'manager');
+      return json(await svc.reports.zReport(user!.restaurantId, request.nextUrl.searchParams.get('date') ?? undefined));
+    }
+
+    if (method === 'PUT' && path === '/reports/z/cash') {
+      assertRole(user!, 'manager');
+      const body = await readJson<Parameters<typeof svc.reports.saveCashCount>[1]>(request);
+      return json(await svc.reports.saveCashCount(user!, body ?? {}));
     }
 
     if (method === 'GET' && path === '/reports/day') {

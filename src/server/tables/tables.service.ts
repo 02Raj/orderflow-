@@ -12,9 +12,12 @@ export interface DiningTable {
   area: string | null;
   qrToken: string;
   isActive: boolean;
+  assistanceRequestedAt?: string | null;
+  assistanceKind?: 'waiter' | 'bill' | null;
 }
 
-const TABLE_FIELDS = `id, table_number as "tableNumber", label, area, qr_token as "qrToken", is_active as "isActive"`;
+const TABLE_FIELDS = `id, table_number as "tableNumber", label, area, qr_token as "qrToken", is_active as "isActive",
+  assistance_requested_at as "assistanceRequestedAt", assistance_kind as "assistanceKind"`;
 
 function payload(input: unknown): Record<string, unknown> {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new BadRequestException('Enter valid table details.');
@@ -47,6 +50,30 @@ export class TablesService {
     private readonly db: DatabaseService,
     private readonly audit: AuditService,
   ) {}
+
+  /** Live floor status per table: open bill, kitchen progress and guest requests. */
+  status(restaurantId: string) {
+    return this.db.many<{
+      id: string; tableNumber: number; label: string | null; area: string | null;
+      assistanceKind: 'waiter' | 'bill' | null; assistanceRequestedAt: string | null;
+      sessionId: string | null; balanceMinor: number; openTickets: number; awaitingKitchen: number; readyTickets: number;
+    }>(
+      `select t.id, t.table_number as "tableNumber", t.label, t.area,
+              t.assistance_kind as "assistanceKind", t.assistance_requested_at as "assistanceRequestedAt",
+              s.id as "sessionId",
+              coalesce(sum(o.total_minor - o.paid_minor) filter (where o.status not in ('cancelled', 'void')), 0)::int as "balanceMinor",
+              count(o.id) filter (where o.status in ('new', 'accepted', 'preparing', 'ready'))::int as "openTickets",
+              count(o.id) filter (where o.status = 'new')::int as "awaitingKitchen",
+              count(o.id) filter (where o.status = 'ready')::int as "readyTickets"
+       from dining_tables t
+       left join table_sessions s on s.table_id = t.id and s.closed_at is null
+       left join orders o on o.table_session_id = s.id
+       where t.restaurant_id = $1 and t.is_active
+       group by t.id, s.id
+       order by t.table_number`,
+      [restaurantId],
+    );
+  }
 
   list(restaurantId: string) {
     return this.db.many<DiningTable>(

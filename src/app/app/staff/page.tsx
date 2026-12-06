@@ -12,6 +12,7 @@ interface StaffRow {
   fullName: string;
   role: string;
   isActive: boolean;
+  hasPin?: boolean;
 }
 
 export default function StaffPage() {
@@ -21,6 +22,23 @@ export default function StaffPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [pendingDisable, setPendingDisable] = useState<StaffRow | null>(null);
+  const [pinFor, setPinFor] = useState<string | null>(null);
+
+  async function savePin(row: StaffRow, pin: string | null) {
+    const token = getToken();
+    if (!token || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await api(`/auth/staff/${row.id}/pin`, { method: "PUT", token, json: { pin } });
+      setStaff((rows) => rows.map((entry) => entry.id === row.id ? { ...entry, hasPin: pin !== null } : entry));
+      setPinFor(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save the PIN.");
+    } finally {
+      setBusy(false);
+    }
+  }
   const [form, setForm] = useState({
     fullName: "",
     email: "",
@@ -105,7 +123,7 @@ export default function StaffPage() {
           ) : (
             <ul className="card mt-6 divide-y divide-[var(--rule)] px-4">
               {staff.map((row) => (
-                <li key={row.id} className="flex items-center justify-between py-3 text-sm">
+                <li key={row.id} className="flex flex-wrap items-center justify-between gap-y-2 py-3 text-sm">
                   <span>
                     <strong className="block">{row.fullName}</strong>
                     <span className="text-xs text-[var(--ink-soft)]">{row.email}</span>
@@ -115,7 +133,19 @@ export default function StaffPage() {
                       {row.role} · {row.isActive ? "Active" : "Disabled"}
                     </span>
                     {owner && row.role !== "owner" && <button disabled={busy} className="mt-1 block w-full text-right text-xs underline" onClick={() => toggle(row)}>{row.isActive ? "Disable access" : "Enable access"}</button>}
+                    {(owner || row.role !== "owner") && <button disabled={busy} className="mt-1 block w-full text-right text-xs underline"
+                      onClick={() => setPinFor(pinFor === row.id ? null : row.id)}>{row.hasPin ? "Change PIN" : "Set switch PIN"}</button>}
                   </span>
+                  {pinFor === row.id && <form className="flex basis-full flex-wrap items-center gap-2" onSubmit={(event) => {
+                    event.preventDefault();
+                    void savePin(row, String(new FormData(event.currentTarget).get("pin")));
+                  }}>
+                    <input name="pin" required inputMode="numeric" pattern="\d{4}" maxLength={4} autoComplete="off"
+                      aria-label={`4-digit PIN for ${row.fullName}`} placeholder="4 digits" className="field w-28" />
+                    <button className="btn btn-ink" disabled={busy}>Save PIN</button>
+                    {row.hasPin && <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => void savePin(row, null)}>Remove</button>}
+                    <span className="text-xs text-[var(--ink-soft)]">Used with &ldquo;Switch staff&rdquo; on shared tablets.</span>
+                  </form>}
                 </li>
               ))}
             </ul>

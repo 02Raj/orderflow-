@@ -6,6 +6,7 @@ import { modifierSelectionError } from "@/lib/modifiers";
 import { EmptyState, PageHeader } from "@/components/ui";
 import { ThermalPrintSheet } from "@/components/thermal-print-sheet";
 import { TableBills } from "@/components/table-bills";
+import { TipField } from "@/components/tip-picker";
 import { api, formatElapsed, formatMoney } from "@/lib/api";
 import { resolvePaymentMethods } from "@/lib/payment-methods";
 import { getToken, getUser } from "@/lib/session";
@@ -142,7 +143,9 @@ export default function OrdersPage() {
                 {orders.map((order) => (
                   <tr key={order.id} className="border-t border-[var(--rule)] align-top">
                     <td className="px-3 py-3 font-semibold">{order.orderNumber}</td>
-                    <td>{order.fulfillmentType === "takeaway" ? <><strong>Takeaway</strong><br /><span className="text-xs text-[var(--ink-soft)]">{order.customerLabel}</span></> : `Table ${order.tableNumber ?? "—"}`}</td>
+                    <td>{order.fulfillmentType === "takeaway" ? <><strong>Takeaway</strong><br /><span className="text-xs text-[var(--ink-soft)]">{order.customerLabel}
+                      {order.pickupPhone ? <> · <a className="underline" href={`tel:${order.pickupPhone.replace(/[^\d+]/g, "")}`}>{order.pickupPhone}</a></> : null}
+                      {order.scheduledFor ? <> · {new Date(order.scheduledFor).toLocaleTimeString(restaurant?.locale, { hour: "numeric", minute: "2-digit", timeZone: restaurant?.timezone })}</> : null}</span></> : `Table ${order.tableNumber ?? "—"}`}</td>
                     <td>
                       {order.items.map((item) => (
                         <div key={item.id}>
@@ -314,7 +317,9 @@ export default function OrdersPage() {
           if (payment.paidMinor > 0) {
             void save(`/orders/${payment.id}/payment/reversal`, "POST", { reason: form.get("reason"), expectedUpdatedAt: payment.updatedAt });
           } else {
-            void save(`/orders/${payment.id}/payment`, "POST", { method: form.get("method"), expectedTotal: payment.totalMinor });
+            void save(`/orders/${payment.id}/payment`, "POST", {
+              method: form.get("method"), expectedTotal: payment.totalMinor, tipMinor: Number(form.get("tipMinor") ?? 0),
+            });
           }
         }}>
           {payment.paidMinor > 0 ? <label className="block text-sm">Reason
@@ -327,6 +332,8 @@ export default function OrdersPage() {
               ))}
             </select>
           </label>}
+          {payment.paidMinor === 0 && restaurant?.tipsEnabled !== false &&
+            <TipField key={payment.id} baseMinor={payment.subtotalMinor} initial={payment.tipMinor ?? 0} money={money} />}
           {actionError && <p role="alert" className="text-sm text-[var(--chili-dark)]">{actionError}</p>}
           <div className="flex gap-2">
             <button disabled={busy} className="btn btn-ink">{payment.paidMinor > 0 ? "Confirm reversal" : "Confirm payment"}</button>
