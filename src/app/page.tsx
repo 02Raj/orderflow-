@@ -17,7 +17,7 @@ const APP_ORIGIN = (process.env.NEXT_PUBLIC_APP_URL ?? "").replace(/\/$/, "");
 const loginHref = `${APP_ORIGIN}/login`;
 const signupHref = `${APP_ORIGIN}/signup`;
 const description =
-  "QR ordering, waiter orders and a live kitchen display for cafés and restaurants worldwide. Your currency, your local tax, the devices you already own — and 0% commission.";
+  "QR ordering, a live kitchen display, split bills, tips and tax-ready receipts for cafés, pubs and restaurants in the US, UK, Europe, Canada, Australia and the UAE. Any browser, 0% commission.";
 
 export const metadata: Metadata = {
   title,
@@ -31,10 +31,10 @@ const trustPoints = ["No credit card", "0% order commission", "Works in any brow
 const venueExamples = [
   { kind: "Espresso bar", city: "Melbourne", tax: "AUD · GST" },
   { kind: "Gastro-pub", city: "London", tax: "GBP · VAT" },
-  { kind: "Ramen counter", city: "Tokyo", tax: "JPY · Consumption tax" },
+  { kind: "Neighbourhood pub", city: "Dublin", tax: "EUR · VAT" },
   { kind: "Bakery café", city: "Berlin", tax: "EUR · MwSt" },
   { kind: "Terrace café", city: "Dubai", tax: "AED · VAT" },
-  { kind: "Chai & tiffin bar", city: "Mumbai", tax: "INR · GST" },
+  { kind: "Brunch café", city: "Toronto", tax: "CAD · HST" },
   { kind: "Slice shop", city: "New York", tax: "USD · Sales tax" },
   { kind: "Food truck", city: "Auckland", tax: "NZD · GST" },
 ];
@@ -48,7 +48,7 @@ const globalCapabilities: { icon: ReactNode; title: string; copy: string }[] = [
   {
     icon: <Icons.receipt size={20} />,
     title: "Your tax rules",
-    copy: "VAT, GST or sales tax — inclusive or exclusive — set once per venue and shown clearly to guests.",
+    copy: "VAT, GST or sales tax, plus service charge, Dubai municipality fee and per-dish rates. Receipts print your tax number and “TAX INVOICE”.",
   },
   {
     icon: <Icons.clock size={20} />,
@@ -62,11 +62,62 @@ const globalCapabilities: { icon: ReactNode; title: string; copy: string }[] = [
   },
 ];
 
+const serviceTools: { icon: ReactNode; title: string; copy: string; tag?: string }[] = [
+  {
+    icon: <Icons.alert size={20} />,
+    title: "Allergens guests can see",
+    copy: "Declare the 14 regulated allergens per dish. Guests mark their allergy and see warnings before ordering, and the kitchen gets a loud alert on the ticket.",
+    tag: "UK & Ireland",
+  },
+  {
+    icon: <Icons.split size={20} />,
+    title: "Split bills and tips",
+    copy: "Split equally or by item, take part-payments until the balance hits zero, and offer 10/15/18/20% or custom tips.",
+    tag: "US & Canada",
+  },
+  {
+    icon: <Icons.receipt size={20} />,
+    title: "Service charge and tax invoices",
+    copy: "Service charge, Dubai's municipality fee and VAT on top, or UK 0% cold takeaway. Bills print your VAT or TRN number.",
+    tag: "UAE & Europe",
+  },
+  {
+    icon: <Icons.floor size={20} />,
+    title: "Live table grid",
+    copy: "See free, occupied, waiting-on-kitchen and bill-requested tables in colour. Guests tap “Call staff” instead of waving.",
+  },
+  {
+    icon: <Icons.kitchen size={20} />,
+    title: "Kitchen rush tools",
+    copy: "An all-day count like “6× Flat white” across open tickets, plus optional auto-print of new tickets on a browser kiosk.",
+  },
+  {
+    icon: <Icons.staff size={20} />,
+    title: "Shared tablet, quick PIN",
+    copy: "Each team member switches in with a 4-digit PIN, so every order, discount and payment is logged to the right person.",
+  },
+  {
+    icon: <Icons.coins size={20} />,
+    title: "End-of-day Z-report",
+    copy: "Opening float, counted cash vs expected, tips, discounts and voids on one printable page.",
+  },
+  {
+    icon: <Icons.camera size={20} />,
+    title: "Dish photos and upsells",
+    copy: "Upload a photo from your phone (compressed for you), and suggest a side or drink at checkout.",
+  },
+  {
+    icon: <Icons.star size={20} />,
+    title: "Ratings after the meal",
+    copy: "Guests rate their visit once served. Everyone gets your Google review link, and low ratings come to you privately.",
+  },
+];
+
 const setupSteps = [
   {
     step: "01",
     title: "Paste your menu",
-    copy: "Paste categories, dishes and prices in any currency. Add modifiers and allergy info in minutes.",
+    copy: "Paste categories, dishes and prices in any currency. Add options, the 14 allergens and dish photos in minutes.",
   },
   {
     step: "02",
@@ -91,19 +142,19 @@ const roleCards: { icon: ReactNode; role: string; headline: string; copy: string
     icon: <Icons.kitchen size={20} />,
     role: "For Kitchen",
     headline: "Zero lost paper slips",
-    copy: "Clear modifiers, loud allergy callouts and colour-coded prep timers on any screen.",
+    copy: "Clear modifiers, guest allergy alerts, an all-day item count and colour-coded prep timers on any screen.",
   },
   {
     icon: <Icons.tables size={20} />,
     role: "For Floor Staff",
-    headline: "Dine-in + takeaway synced",
-    copy: "Take table orders on a phone, manage pickup numbers and see ready dishes at a glance.",
+    headline: "Every table at a glance",
+    copy: "A live table grid, bill requests from guests, split bills, tips and a quick PIN switch on shared tablets.",
   },
   {
     icon: <Icons.reports size={20} />,
     role: "For Owners",
-    headline: "Flat price, multi-branch",
-    copy: "Run one café or several branches with scoped staff logins, local tax and CSV reports.",
+    headline: "Close the day in minutes",
+    copy: "Z-report with cash drawer count, discounts and tips, plus scoped staff logins and multi-branch reports.",
   },
 ];
 
@@ -164,9 +215,11 @@ const includedFeatures = [
   ["Table QR ordering", "Print a QR for each table. Guests order from their phone without downloading an app."],
   ["Waiter orders and pickup", "Staff can enter orders, and guests can order pickup from a shareable menu link."],
   ["Live kitchen display", "See new tickets, track prep with timers, and spot orders that need attention."],
-  ["Menu and sold-out controls", "Import your menu, add modifiers, and mark dishes sold out during service."],
+  ["Menu, allergens and photos", "Import your menu, add options, declare the 14 allergens, upload dish photos and mark dishes sold out."],
+  ["Tips, split bills and discounts", "Tip presets, split equally or by item, move a table, and audited discounts and comps."],
+  ["Tax-ready receipts", "Service charge, municipality fee, mixed tax rates, your tax number and a printable bill."],
   ["Branch-specific staff access", "Give managers, floor staff, and kitchen staff their own logins."],
-  ["Reports and local tax settings", "View sales and top dishes, export CSVs, and configure local currency and tax display."],
+  ["Reports and end-of-day Z-report", "Sales, top dishes, CSV export, cash drawer reconciliation and private guest feedback."],
 ] as const;
 
 const linkClass = "font-semibold text-[var(--ink)] underline";
@@ -191,6 +244,18 @@ const questions: [string, ReactNode][] = [
   [
     "Which countries, currencies and taxes are supported?",
     "Signup includes presets for 30+ countries — including the US, UK, eurozone, India, Australia, UAE and Japan — that set currency, timezone and a VAT, GST or sales-tax rate, inclusive or exclusive. Check the preset against how you price and tax your own menu.",
+  ],
+  [
+    "Can guests split the bill and leave a tip?",
+    "Yes. Staff can split a table equally or by item and take part-payments until the balance is zero. Tip presets (10, 15, 18 or 20%, or a custom amount) appear at checkout and when settling, and you can switch tips off in Settings.",
+  ],
+  [
+    "Does it handle service charge, VAT and the Dubai municipality fee?",
+    "Yes. Set a service charge (table orders only), a municipality fee and whether tax applies to those fees, plus per-dish rates for mixed menus such as UK cold takeaway or German food and drinks. Bills show each line and print your tax number. Confirm the setup with your accountant, because rules differ by country and by whether a service charge is optional.",
+  ],
+  [
+    "How are allergens shown to guests?",
+    "You declare the 14 regulated allergens for each dish. Guests see them before ordering, can mark their own allergy, and the kitchen ticket shows a clear alert. Dishes you haven't declared show “please ask staff”. You stay responsible for the accuracy of your allergen information.",
   ],
   [
     "Is OrderNFlow GDPR-friendly? Do you offer a DPA?",
@@ -259,6 +324,9 @@ export default function HomePage() {
           >
             <a className="shrink-0 py-1.5 hover:text-[var(--ink)]" href="#features">
               Product tour
+            </a>
+            <a className="shrink-0 py-1.5 hover:text-[var(--ink)]" href="#toolkit">
+              Features
             </a>
             <a className="shrink-0 py-1.5 hover:text-[var(--ink)]" href="#savings">
               Savings
@@ -329,7 +397,7 @@ export default function HomePage() {
               <div>
                 <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[var(--chili-dark)]">Built for hospitality everywhere</p>
                 <h2 id="global-heading" className="display mt-2 text-3xl tracking-tight sm:text-4xl">
-                  From Melbourne espresso bars to Tokyo ramen counters.
+                  From London gastro-pubs to Dubai terrace cafés.
                 </h2>
               </div>
               <ul className="flex flex-wrap gap-2" aria-label="Example venues">
@@ -397,6 +465,29 @@ export default function HomePage() {
               <MarketingShowcase />
             </div>
           </div>
+        </section>
+
+        {/* Service toolkit */}
+        <section id="toolkit" aria-labelledby="toolkit-heading" className="mx-auto max-w-7xl scroll-mt-20 px-4 py-14 sm:px-6 sm:py-20 lg:px-8">
+          <div className="max-w-2xl">
+            <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[var(--chili-dark)]">Built for the busy shift</p>
+            <h2 id="toolkit-heading" className="display mt-2 text-3xl tracking-tight sm:text-4xl">The tools a café, pub or restaurant actually uses</h2>
+            <p className="mt-3 text-base leading-7 text-[var(--ink-soft)]">
+              No inventory modules, no payroll and no app to install. Just what helps you serve, get paid and close the day.
+            </p>
+          </div>
+          <ul className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {serviceTools.map((tool) => (
+              <li key={tool.title} className="card flex flex-col p-5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--paper-2)] text-[var(--chili-dark)]">{tool.icon}</span>
+                  {tool.tag ? <span className="rounded-full border border-[var(--rule)] px-2 py-0.5 text-[11px] font-semibold text-[var(--ink-soft)]">{tool.tag}</span> : null}
+                </div>
+                <h3 className="display mt-4 text-xl">{tool.title}</h3>
+                <p className="mt-1.5 text-sm leading-6 text-[var(--ink-soft)]">{tool.copy}</p>
+              </li>
+            ))}
+          </ul>
         </section>
 
         {/* Savings */}

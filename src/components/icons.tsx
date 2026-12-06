@@ -170,6 +170,22 @@ export const Icons = {
       <path d="M12 5v14M5 12h14" />
     </I>
   ),
+  star: (p?: IconProps) => (
+    <I {...p}>
+      <path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z" />
+    </I>
+  ),
+  camera: (p?: IconProps) => (
+    <I {...p}>
+      <path d="M4 8h3l1.5-2h7L17 8h3v11H4z" />
+      <circle cx="12" cy="13" r="3.2" />
+    </I>
+  ),
+  split: (p?: IconProps) => (
+    <I {...p}>
+      <path d="M12 3v7M12 10l-6 6v5M12 10l6 6v5" />
+    </I>
+  ),
   minus: (p?: IconProps) => (
     <I {...p}>
       <path d="M5 12h14" />
