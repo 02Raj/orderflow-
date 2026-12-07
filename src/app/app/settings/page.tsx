@@ -30,6 +30,7 @@ interface CountryPreset {
   taxInclusive: boolean;
   taxNumberLabel: string;
   regionLabel?: string;
+  fiscalNote?: string;
   regions?: TaxRegion[];
 }
 
@@ -359,6 +360,11 @@ export default function SettingsPage() {
                 onChange={(e) => setRestaurant({ ...restaurant, taxNumber: e.target.value })}
               />
             </label>
+            {preset?.fiscalNote ? (
+              <p role="note" className="mt-3 rounded-xl border border-[var(--rule)] bg-[var(--paper)] px-3 py-2 text-xs leading-5">
+                <strong>Till law:</strong> {preset.fiscalNote}
+              </p>
+            ) : null}
             <label className="mt-3 flex items-start gap-2 text-sm">
               <input
                 type="checkbox"

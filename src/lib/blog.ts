@@ -435,10 +435,11 @@ export const blogPosts: BlogPost[] = [
     title: "UK and EU restaurant QR menus: allergens and VAT done right",
     description: "Run a QR menu in the UK or EU that shows the 14 allergens, handles dine-in and takeaway VAT, and prints VAT receipts. A practical setup checklist.",
     keywords: ["UK restaurant QR menu", "14 allergens menu", "restaurant VAT UK takeaway", "EU restaurant VAT", "allergen QR menu UK"],
-    quickAnswer: "In the UK and EU, a QR menu should show the 14 regulated allergens for each dish and make it easy to ask staff. VAT depends on what you sell and how: in the UK, dine-in and hot takeaway are standard-rated, while most cold takeaway food is zero-rated. Set per-dish rates and print VAT receipts.",
+    quickAnswer: "In the UK and EU, a QR menu should show the 14 regulated allergens for each dish and make it easy to ask staff. VAT depends on what you sell and how: in the UK, dine-in and hot takeaway are standard-rated, while most cold takeaway food is zero-rated. Some EU countries also require a certified till.",
     faqs: [
       { q: "Do UK restaurants have to list allergens on the menu?", a: "Not necessarily on the menu itself, but customers must be able to get accurate allergen information for food that isn’t prepacked. The Food Standards Agency recommends written information, such as a QR menu, backed by staff who can answer questions." },
       { q: "What VAT rate applies to restaurant takeaway in the UK?", a: "Hot takeaway food is standard-rated at 20%. Most cold takeaway food is zero-rated, with exceptions such as confectionery, crisps and soft drinks. HMRC’s VAT Notice 709/1 has the details." },
+      { q: "Can I use a QR ordering system in Germany or France?", a: "Yes, for ordering and the kitchen. Both countries require certified till software for sales (a TSE in Germany, NF525 in France), so ring each sale through your certified till. OrderNFlow isn’t a certified fiscal till." },
       { q: "Is VAT due on a service charge in the UK?", a: "VAT is due on a compulsory service charge but generally not on a genuinely optional one. Check HMRC guidance or ask an accountant about your setup." },
     ],
     category: "Tax & compliance",
@@ -455,6 +456,10 @@ export const blogPosts: BlogPost[] = [
       {
         title: "Set VAT by dish and by order type",
         paragraphs: ["In the UK, food eaten on the premises and hot takeaway food are standard-rated at 20%, while most cold takeaway food is zero-rated. EU countries set their own rates; France, for example, applies 10% to restaurant meals and 20% to alcoholic drinks. In OrderNFlow, set a default rate for the venue, a per-dish rate for exceptions, and a separate takeaway rate for pickup orders."],
+      },
+      {
+        title: "Check whether your country needs a certified till",
+        paragraphs: ["Several EU countries require sales to go through certified till software: Germany’s KassenSichV requires a certified TSE, France requires NF525-compliant software, Italy uses registered telematic tills, and Spain is introducing VeriFactu. The UK, Ireland and the Netherlands have no such requirement. In certified-till countries, use OrderNFlow for QR ordering, the kitchen display and table bills, and ring each sale through your certified till."],
       },
       {
         title: "Print a VAT receipt",

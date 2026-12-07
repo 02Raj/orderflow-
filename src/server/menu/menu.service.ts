@@ -7,6 +7,7 @@ import { AuditService } from '../audit/audit.service';
 import { AuthenticatedUser } from '../common/types';
 import { normalizeAllergens, normalizeDietary } from '../../lib/allergens';
 import { TAX_CATEGORIES, type TaxCategory } from '../../lib/tax';
+import { parseMenuText, type ParsedMenuGroup } from '../../lib/menu-parse';
 
 export interface MenuCategory {
   id: string;
@@ -488,34 +489,5 @@ export class MenuService {
   }
 }
 
-export interface ParsedMenuGroup {
-  category: string;
-  items: { name: string; priceMinor: number }[];
-}
-
-export function parseMenuText(text: string): ParsedMenuGroup[] {
-  const groups: ParsedMenuGroup[] = [];
-  let current: ParsedMenuGroup = { category: 'Menu', items: [] };
-
-  for (const rawLine of text.split('\n')) {
-    const line = rawLine.trim();
-    if (!line) continue;
-
-    if (line.endsWith(':')) {
-      if (current.items.length) groups.push(current);
-      current = { category: line.slice(0, -1).trim() || 'Menu', items: [] };
-      continue;
-    }
-
-    const match = line.match(/^(.*?)[\s,\-–|]*([0-9]+(?:[.,][0-9]{1,2})?)\s*$/);
-    if (!match) continue;
-    const name = match[1].replace(/[\s,\-–|]+$/, '').replace(/[£$€₹]|AED|SAR|QAR/gi, '').trim();
-    if (!name) continue;
-    const priceMinor = Math.round(Number(match[2].replace(',', '.')) * 100);
-    if (!Number.isFinite(priceMinor)) continue;
-    current.items.push({ name, priceMinor });
-  }
-
-  if (current.items.length) groups.push(current);
-  return groups;
-}
+// The parser lives in src/lib so the menu page can preview a paste before importing it.
+export { parseMenuText, type ParsedMenuGroup };

@@ -15,6 +15,34 @@ export interface CountryPreset {
   /** Shown in signup/settings when this market has states, provinces, or GST schemes. */
   regionLabel?: string;
   regions?: TaxRegion[];
+  /**
+   * Set where the law requires certified till software or electronic tax receipts (fiscalisation).
+   * OrderNFlow is not a certified fiscal till, so venues there ring sales through one.
+   */
+  fiscalNote?: string;
+}
+
+const FISCAL_LAWS: Record<string, string> = {
+  DE: 'Germany (KassenSichV) requires every electronic till to sign sales with a certified TSE',
+  FR: 'France requires NF525-compliant cash register software',
+  IT: 'Italy requires sales to be sent through a registered telematic till (RT)',
+  ES: 'Spain is introducing certified invoicing software rules (VeriFactu, and TicketBAI in the Basque Country)',
+  MT: 'Malta requires fiscal receipts from an approved cash register',
+  SA: 'Saudi Arabia requires ZATCA (FATOORA) e-invoices, including simplified invoices for guests',
+  BR: 'Brazil requires electronic consumer invoices (NFC-e)',
+  KE: 'Kenya requires KRA eTIMS electronic tax invoices',
+  PH: 'the Philippines requires BIR-accredited POS or invoicing systems',
+  EG: 'Egypt requires electronic receipts registered with the Egyptian Tax Authority',
+};
+
+function withFiscalNote(preset: CountryPreset): CountryPreset {
+  const law = FISCAL_LAWS[preset.countryCode];
+  return law
+    ? {
+        ...preset,
+        fiscalNote: `${law[0].toUpperCase()}${law.slice(1)}. OrderNFlow isn't a certified fiscal till: use it for QR, waiter and pickup orders, the kitchen display and table bills, and ring each sale through your certified till or e-invoicing system.`,
+      }
+    : preset;
 }
 
 /**
@@ -22,7 +50,7 @@ export interface CountryPreset {
  * Rates reflect standard restaurant rates at time of writing; owners can override them in Settings,
  * and the app never gives tax advice.
  */
-export const COUNTRY_PRESETS: CountryPreset[] = [
+const BASE_PRESETS: CountryPreset[] = [
   {
     countryCode: 'AE',
     label: 'United Arab Emirates',
@@ -437,6 +465,8 @@ export const COUNTRY_PRESETS: CountryPreset[] = [
     taxNumberLabel: 'VAT number',
   },
 ];
+
+export const COUNTRY_PRESETS: CountryPreset[] = BASE_PRESETS.map(withFiscalNote);
 
 export function resolvePreset(countryCode: string): CountryPreset {
   return (

@@ -38,6 +38,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [tourOpen, setTourOpen] = useState(false);
   const [pinOpen, setPinOpen] = useState(false);
   const [floorBell, setFloorBell] = useState(false);
+  const [subscribing, setSubscribing] = useState(false);
+  const [subscribeError, setSubscribeError] = useState("");
   const moreDialog = useRef<HTMLDialogElement>(null);
   const { orders, setOnCreated, setOnStatusChange } = useOrderStream(true);
   const newCount = orders.filter((o) => o.status === "new").length;
@@ -134,6 +136,20 @@ export function AppShell({ children }: { children: ReactNode }) {
     }
   }
 
+
+  async function subscribeMonthly() {
+    const token = getToken();
+    if (!token || subscribing) return;
+    setSubscribing(true);
+    setSubscribeError("");
+    try {
+      const res = await api<{ url: string }>("/billing/checkout", { method: "POST", token, json: { interval: "monthly" } });
+      window.location.assign(new URL(res.url, window.location.href));
+    } catch (error) {
+      setSubscribeError(error instanceof Error ? error.message : "Checkout could not be opened.");
+      setSubscribing(false);
+    }
+  }
   return (
     <div className="min-h-screen pb-[calc(5rem+env(safe-area-inset-bottom))] md:grid md:grid-cols-[240px_1fr] md:pb-0">
       <aside className="border-b border-[var(--rule)] bg-[color-mix(in_srgb,var(--paper-2)_88%,white)] md:sticky md:top-0 md:h-screen md:overflow-y-auto md:border-b-0 md:border-r">
@@ -206,9 +222,28 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
         )}
         {PAYMENTS_ENABLED && billing && !billing.accessBlocked && billing.status === "trialing" ? (
-          <p className="mx-4 mb-3 rounded-[12px] border border-[#ead7a4] bg-[#fff4d6] px-3 py-2 text-xs">
-            Trial · <strong>{billing.daysLeftInTrial} days left</strong> · {billing.priceLabel}
-          </p>
+          <div
+            className={`mx-4 mb-3 rounded-[12px] border px-3 py-2.5 text-xs ${billing.daysLeftInTrial <= 7 ? "border-[var(--chili)] bg-[#fbe3dc]" : "border-[#ead7a4] bg-[#fff4d6]"}`}
+          >
+            <p>
+              Free trial · <strong>{billing.daysLeftInTrial} {billing.daysLeftInTrial === 1 ? "day" : "days"} left</strong>
+            </p>
+            {billing.ordersServed ? (
+              <p className="mt-0.5">
+                <strong>{billing.ordersServed}</strong> {billing.ordersServed === 1 ? "order" : "orders"} served so far. Keep your menu, QR codes and history when the trial ends.
+              </p>
+            ) : null}
+            {user.role === "owner" ? (
+              billing.checkoutIntervals.includes("monthly") ? (
+                <button type="button" onClick={subscribeMonthly} disabled={subscribing} className="btn btn-chili mt-2 min-h-9 w-full px-3 text-xs">
+                  {subscribing ? "Opening checkout…" : `Subscribe · ${billing.priceLabel}`}
+                </button>
+              ) : (
+                <Link href="/app/settings#billing" className="mt-1 inline-block font-semibold underline">Choose a plan</Link>
+              )
+            ) : null}
+            {subscribeError ? <p role="alert" className="mt-1 text-[var(--chili-dark)]">{subscribeError}</p> : null}
+          </div>
         ) : null}
         {PAYMENTS_ENABLED && billing?.accessBlocked ? (
           <p className="mx-4 mb-3 rounded-[12px] bg-[#f3d0c8] px-3 py-2 text-xs">

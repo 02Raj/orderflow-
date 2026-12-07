@@ -156,4 +156,6 @@ export interface BillingStatus {
   checkoutIntervals: import('./billing-prices').BillingInterval[];
   portalAvailable: boolean;
   mockMode: boolean;
+  /** Orders served so far, sent only during the trial. */
+  ordersServed?: number;
 }

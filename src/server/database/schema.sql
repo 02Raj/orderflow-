@@ -377,8 +377,7 @@ alter table daily_summary_emails enable row level security;
 
 create table if not exists pickup_promos (
   restaurant_id uuid not null references restaurants (id) on delete cascade,
-  code text not null check (code ~ '^
-  [A-Z0-9][A-Z0-9-]{2,31}$'),
+  code text not null check (code ~ '^[A-Z0-9][A-Z0-9-]{2,31}$'),
   kind text not null check (kind in ('percent', 'fixed')),
   value integer not null check (value between 1 and 100000000 and (kind <> 'percent' or value <= 10000)),
   minimum_minor integer not null default 0 check (minimum_minor >= 0),
@@ -389,3 +388,6 @@ create table if not exists pickup_promos (
   primary key (restaurant_id, code)
 );
 alter table pickup_promos enable row level security;
+-- Repair: an earlier version of this check had a line break inside the regex, so no code could ever match.
+alter table pickup_promos drop constraint if exists pickup_promos_code_check;
+alter table pickup_promos add constraint pickup_promos_code_check check (code ~ '^[A-Z0-9][A-Z0-9-]{2,31}$');

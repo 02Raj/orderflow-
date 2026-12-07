@@ -137,3 +137,27 @@ test('blog keeps indexed slugs and has answer-engine-ready content', async () =>
     for (const slug of post.related) assert.ok(findBlogPost(slug), `${post.slug} links to missing ${slug}`);
   }
 });
+
+test('menu paste import handles real-world formats', async () => {
+  const { parseMenu, parsePriceText } = await import('../src/lib/menu-parse');
+  const flat = (text: string) => parseMenu(text).groups.flatMap((g) => g.items.map((i) => `${g.category}|${i.name}|${i.priceMinor}`));
+
+  assert.deepEqual(flat('Starters:\nCaesar Salad 12\nCaesar salad - £12.50\nHummus, 8.50\nFalafel 9.00 AED\nAED 15 Shawarma 15\nPizza 2 for 1 10\nSoup ...... $7.25'), [
+    'Starters|Caesar Salad|1200', 'Starters|Caesar salad|1250', 'Starters|Hummus|850', 'Starters|Falafel|900',
+    'Starters|AED 15 Shawarma|1500', 'Starters|Pizza 2 for 1|1000', 'Starters|Soup|725',
+  ]);
+  // Blank lines, Windows line endings and description lines without a price never break the import.
+  const messy = parseMenu('\r\nMains:\r\n\r\nFish pie 16.50\r\nServed with greens\r\n');
+  assert.deepEqual(messy.groups[0].items, [{ name: 'Fish pie', priceMinor: 1650 }]);
+  assert.deepEqual(messy.skipped, ['Served with greens']);
+
+  // Spreadsheet copy with a header row, and header-less tab rows (name, description, price).
+  assert.deepEqual(flat('Category\tName\tDescription\tPrice\nDrinks\tLatte\tOat milk +0.50\t£3.80\nFood\tToastie\t\t6,50'), ['Drinks|Latte|380', 'Food|Toastie|650']);
+  assert.deepEqual(flat('Burger\tBeef, cheddar\t14.00\nFries\t\t4'), ['Menu|Burger|1400', 'Menu|Fries|400']);
+  assert.deepEqual(flat('name,price\n"Steak, frites","1,250.00"'), ['Menu|Steak, frites|125000']);
+
+  assert.equal(parsePriceText('1.250,00'), 1250);
+  assert.equal(parsePriceText('12,50'), 12.5);
+  assert.equal(parsePriceText('1,250'), 1250);
+  assert.equal(parsePriceText('abc'), null);
+});

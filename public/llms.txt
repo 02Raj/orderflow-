@@ -28,6 +28,10 @@ Built for the United States, United Kingdom, United Arab Emirates (Dubai), Europ
 
 Inventory and recipe costing, payroll and HR, native apps, delivery-marketplace integrations and built-in card processing.
 
+## Certified-till (fiscal) countries
+
+OrderNFlow is not a certified fiscal till. In countries that require one or require electronic tax receipts (for example Germany's TSE, France's NF525, Italy's RT, Saudi Arabia's ZATCA e-invoicing), venues use OrderNFlow for ordering, the kitchen display and table bills, and ring each sale through their certified till. The UK, Ireland, the Netherlands, the US, Canada, Australia and UAE consumer sales have no such requirement.
+
 ## Links
 
 - [Home](https://www.ordernflow.com/): product overview, comparison and FAQ

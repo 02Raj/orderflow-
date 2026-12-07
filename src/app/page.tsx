@@ -272,7 +272,7 @@ const questions: [question: string, answer: ReactNode, plainAnswer?: string][] =
   ],
   [
     "Which countries, currencies and taxes are supported?",
-    "Signup includes presets for 30+ countries — including the US, UK, eurozone, India, Australia, UAE and Japan — that set currency, timezone and a VAT, GST or sales-tax rate, inclusive or exclusive. Check the preset against how you price and tax your own menu.",
+    "Signup includes presets for 30+ countries — including the US, UK, eurozone, India, Australia, UAE and Japan — that set currency, timezone and a VAT, GST or sales-tax rate, inclusive or exclusive. Check the preset against how you price and tax your own menu. In countries with certified-till laws, such as Germany, France, Italy and Saudi Arabia, use OrderNFlow for ordering, the kitchen and bills alongside your certified till.",
   ],
   [
     "Can guests split the bill and leave a tip?",

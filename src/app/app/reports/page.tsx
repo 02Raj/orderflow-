@@ -5,6 +5,7 @@ import { api, formatMoney } from "@/lib/api";
 import { formatPaymentMethodLabel } from "@/lib/payment-methods";
 import { getToken } from "@/lib/session";
 import { FormEvent, useEffect, useState } from "react";
+import { TipsReport } from "@/components/tips-report";
 import { ZReport } from "@/components/z-report";
 import { GuestFeedback } from "@/components/guest-feedback";
 
@@ -263,6 +264,7 @@ export default function ReportsPage() {
           </>
         )}
         <ZReport />
+        <TipsReport />
         <GuestFeedback />
       </div>
   );

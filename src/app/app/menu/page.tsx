@@ -6,10 +6,11 @@ import { DishPhotoDialog } from "@/components/dish-photo";
 import { ModifierGroupEditor } from "@/components/modifier-group-editor";
 import { api, formatMoney } from "@/lib/api";
 import { dishThumbnail } from "@/lib/dish-thumbnail";
+import { parseMenu } from "@/lib/menu-parse";
 import { getToken } from "@/lib/session";
 import { MenuCategory, MenuItem, Restaurant } from "@/lib/types";
 import Link from "next/link";
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useMemo, useState } from "react";
 
 const fetchMenu = (token: string, signal?: AbortSignal) =>
   api<{ categories: MenuCategory[]; items: MenuItem[] }>("/menu", { token, signal });
@@ -20,6 +21,8 @@ export default function MenuPage() {
   const [categories, setCategories] = useState<MenuCategory[]>([]);
   const [items, setItems] = useState<MenuItem[]>([]);
   const [paste, setPaste] = useState("");
+  const preview = useMemo(() => parseMenu(paste), [paste]);
+  const previewCount = preview.groups.reduce((sum, group) => sum + group.items.length, 0);
   const [itemForm, setItemForm] = useState({
     name: "",
     price: "",
@@ -70,6 +73,10 @@ export default function MenuPage() {
     e.preventDefault();
     if (!token) return;
     setError("");
+    if (previewCount === 0) {
+      setError("No dishes found. Put each dish on its own line with its price, e.g. “Fish pie 16.50”.");
+      return;
+    }
     try {
       await api("/menu/import", { method: "POST", token, json: { text: paste, replace: false } });
       setPaste("");
@@ -194,13 +201,53 @@ export default function MenuPage() {
     );
   }
 
+  function importForm(className: string) {
+    return (
+      <form onSubmit={importMenu} className={`card p-4 ${className}`}>
+        <textarea
+          className="field h-48"
+          aria-label="Paste your menu"
+          placeholder={"Mains:\nFish pie 16.50\nCaesar salad - £12.50\nDrinks:\nLemonade, 3.50"}
+          value={paste}
+          onChange={(e) => setPaste(e.target.value)}
+        />
+        <p className="mt-2 text-xs text-[var(--ink-soft)]">
+          Works with “Dish 12.50”, “Dish - 12.50”, “Dish, £12.50”, “Dish 12.50 AED” and rows copied from a spreadsheet.
+        </p>
+        {paste.trim() ? (
+          <div className="mt-3 rounded-xl bg-[var(--paper)] px-3 py-2.5 text-sm" aria-live="polite">
+            <p>
+              <strong>{previewCount} {previewCount === 1 ? "dish" : "dishes"}</strong> in {preview.groups.length}{" "}
+              {preview.groups.length === 1 ? "category" : "categories"}
+              {preview.groups.length ? `: ${preview.groups.map((group) => `${group.category} (${group.items.length})`).join(", ")}` : ""}
+            </p>
+            {preview.skipped.length ? (
+              <details className="mt-1 text-xs text-[var(--ink-soft)]">
+                <summary className="cursor-pointer">
+                  {preview.skipped.length} {preview.skipped.length === 1 ? "line" : "lines"} without a price will be skipped
+                </summary>
+                <p className="mt-1">Add a price to a dish line, or end a category name with a colon (“Starters:”).</p>
+                <ul className="mt-1 list-disc pl-4">
+                  {preview.skipped.slice(0, 8).map((line, i) => <li key={`${i}-${line}`}>{line}</li>)}
+                </ul>
+              </details>
+            ) : null}
+          </div>
+        ) : null}
+        <button className="btn btn-chili mt-3" disabled={previewCount === 0}>
+          {previewCount ? `Import ${previewCount} ${previewCount === 1 ? "dish" : "dishes"}` : "Import menu"}
+        </button>
+      </form>
+    );
+  }
+
   return (
     <div className="grid gap-8 p-5 md:grid-cols-[1fr_320px] md:p-8">
         <div>
           <PageHeader
             kicker="Menu"
             title="Menu"
-            copy="Paste the list you already use. Category on its own line with a colon, then each dish and price."
+            copy="Paste the list you already use — from a PDF, website, spreadsheet or your old ordering system. Category on its own line with a colon, then each dish and price."
           />
           {setup ? (
             <div className="mt-4 rounded-xl border border-[#ead7a4] bg-[#fff4d6] px-4 py-3 text-sm">
@@ -214,15 +261,7 @@ export default function MenuPage() {
           {!loaded ? (
             <div className="mt-8 skeleton h-64 w-full" />
           ) : categories.length === 0 ? (
-            <form onSubmit={importMenu} className="card mt-6 p-4">
-              <textarea
-                className="field h-48"
-                placeholder={"Mains:\nFish pie 16.50\nRye chicken 17.50\nDrinks:\nLemonade 3.50"}
-                value={paste}
-                onChange={(e) => setPaste(e.target.value)}
-              />
-              <button className="btn btn-chili mt-3">Import menu</button>
-            </form>
+            importForm("mt-6")
           ) : (
             <div className="mt-6 space-y-8">
               {categories.map((cat) => (
@@ -245,6 +284,10 @@ export default function MenuPage() {
                   </ul>
                 </section>
               )}
+              <details className="card p-4">
+                <summary className="cursor-pointer font-semibold">Paste more dishes</summary>
+                {importForm("mt-3 border-0 p-0 shadow-none")}
+              </details>
             </div>
           )}
         </div>

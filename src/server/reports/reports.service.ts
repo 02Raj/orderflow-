@@ -176,6 +176,62 @@ export class ReportsService {
     return this.zReport(user.restaurantId, input.date);
   }
 
+  /** Launch checklist progress for a new venue: menu, first order, first ticket handled by the kitchen. */
+  async setupProgress(restaurantId: string) {
+    const row = await this.db.one<{ menuItems: number; orders: number; kitchenTickets: number; servedOrders: number }>(
+      `select (select count(*)::int from menu_items where restaurant_id = $1 and archived_at is null) as "menuItems",
+              (select count(*)::int from orders where restaurant_id = $1) as orders,
+              (select count(*)::int from orders where restaurant_id = $1
+                 and status in ('accepted', 'preparing', 'ready', 'served')) as "kitchenTickets",
+              (select count(*)::int from orders where restaurant_id = $1 and status = 'served') as "servedOrders"`,
+      [restaurantId],
+    );
+    return row ?? { menuItems: 0, orders: 0, kitchenTickets: 0, servedOrders: 0 };
+  }
+
+  /**
+   * Tips taken per day, per staff member and per payment method. Supports tip records such as
+   * the UK Employment (Allocation of Tips) Act 2023 (keep records for 3 years) and fair sharing.
+   * Reversed payments carry negative tips, so totals stay net.
+   */
+  async tips(restaurantId: string, from: unknown, to: unknown) {
+    if (!isDate(from) || !isDate(to) || from > to) throw new BadRequestException('Choose a valid date range');
+    const days = (Date.parse(to) - Date.parse(from)) / 86_400_000;
+    if (days > 1_100) throw new BadRequestException('Choose a range of up to 3 years');
+    const restaurant = await this.restaurants.findById(restaurantId);
+    const rows = await this.db.many<{ date: string; staffId: string | null; staff: string; method: string; tipMinor: number; payments: number }>(
+      `select to_char((p.created_at at time zone $4)::date, 'YYYY-MM-DD') as date,
+              p.received_by as "staffId",
+              coalesce(u.full_name, 'Not recorded') as staff,
+              p.method,
+              sum(p.tip_minor)::int as "tipMinor",
+              count(*)::int as payments
+       from payments p
+       left join users u on u.id = p.received_by and u.restaurant_id = p.restaurant_id
+       where p.restaurant_id = $1 and p.tip_minor <> 0
+         and (p.created_at at time zone $4)::date between $2::date and $3::date
+       group by 1, 2, 3, 4
+       order by 1, 3, 4`,
+      [restaurantId, from, to, restaurant.timezone],
+    );
+    const byStaff = new Map<string, { staffId: string | null; staff: string; tipMinor: number }>();
+    for (const row of rows) {
+      const key = row.staffId ?? 'none';
+      const entry = byStaff.get(key) ?? { staffId: row.staffId, staff: row.staff, tipMinor: 0 };
+      entry.tipMinor += row.tipMinor;
+      byStaff.set(key, entry);
+    }
+    return {
+      from,
+      to,
+      currency: restaurant.currency,
+      locale: restaurant.locale,
+      rows,
+      byStaff: [...byStaff.values()].sort((a, b) => b.tipMinor - a.tipMinor),
+      totalMinor: rows.reduce((sum, row) => sum + row.tipMinor, 0),
+    };
+  }
+
   async range(restaurantId: string, from: string, to: string) {
     const restaurant = await this.restaurants.findById(restaurantId);
     const paymentsByMethod = await this.db.many<{ method: string; netMinor: number; recordedMinor: number; reversedMinor: number }>(

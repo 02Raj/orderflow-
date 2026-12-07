@@ -1383,6 +1383,45 @@ describe('staff PIN switch, table status and Z-report', () => {
     assert.equal(counted.tipsMinor, 50);
     await assert.rejects(reports.saveCashCount(actor, { date: 'today', openingFloatMinor: 1 }), /amounts/);
   });
+
+  test('launch checklist progress starts empty for a new venue and fills from real data', async () => {
+    const fresh = await auth.signup({
+      email: 'launch@checklist.test', password: 'correct-horse', fullName: 'Lee Launch', restaurantName: 'Launch Cafe', countryCode: 'DE',
+    });
+    assert.deepEqual(await reports.setupProgress(fresh.user.restaurantId), { menuItems: 0, orders: 0, kitchenTickets: 0, servedOrders: 0 });
+    const progress = await reports.setupProgress(actor.restaurantId);
+    assert.ok(progress.menuItems > 0 && progress.kitchenTickets > 0);
+  });
+
+  test('presets flag countries that need a certified fiscal till', () => {
+    const presets = auth.countryPresets();
+    assert.match(presets.find((p) => p.countryCode === 'DE')?.fiscalNote ?? '', /TSE/);
+    assert.match(presets.find((p) => p.countryCode === 'FR')?.fiscalNote ?? '', /NF525/);
+    for (const code of ['GB', 'IE', 'NL', 'US', 'AE']) {
+      assert.equal(presets.find((p) => p.countryCode === code)?.fiscalNote, undefined, code);
+    }
+  });
+
+  test('tips record groups tips by staff member, day and method for export', async () => {
+    const dish = await menu.createItem(actor, { name: 'Tip tea', priceMinor: 400 });
+    const order = await orders.createStaffOrder(actor, {
+      restaurantId: actor.restaurantId, fulfillmentType: 'takeaway', customerLabel: 'Tip', clientRef: 'tips-1',
+      lines: [{ menuItemId: dish.id, quantity: 1 }],
+    });
+    await orders.setStatus(actor, order.id, 'accepted');
+    const date = (await reports.zReport(actor.restaurantId)).businessDate;
+    const before = await reports.tips(actor.restaurantId, date, date);
+    await orders.recordPayment(actor, order.id, 'card_terminal', 400, 120);
+    const after = await reports.tips(actor.restaurantId, date, date);
+    assert.equal(after.totalMinor - before.totalMinor, 120);
+    const mine = after.byStaff.find((row) => row.staffId === actor.id);
+    assert.ok(mine && mine.tipMinor >= 120 && mine.staff.length > 0);
+    assert.ok(after.rows.some((row) => row.date === date && row.method === 'card_terminal' && row.tipMinor >= 120));
+    // Other venues' tips never leak in.
+    assert.equal((await reports.tips(owner.restaurantId, date, date)).rows.some((row) => row.staffId === actor.id), false);
+    await assert.rejects(reports.tips(actor.restaurantId, '2026-02-01', '2026-01-01'), /date range/);
+    await assert.rejects(reports.tips(actor.restaurantId, '2020-01-01', '2026-01-01'), /3 years/);
+  });
 });
 
 describe('upsell and guest feedback', () => {

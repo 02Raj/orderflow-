@@ -26,7 +26,7 @@ test.describe('Marketing & Signup Flows', () => {
     await expect(page.getByRole('heading', { name: /Local tax math and daily sales/i })).toBeVisible();
 
     // Comparison section
-    await expect(page.getByRole('heading', { name: /Compare restaurant ordering tools/i })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Toast, Square, Foodics or GloriaFood alternative/i })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Try live demo' })).toHaveAttribute('href', '/demo');
 
     expect(errors).toEqual([]);
@@ -59,7 +59,8 @@ test.describe('Marketing & Signup Flows', () => {
     await expect(setup.getByRole('link', { name: 'Check the kitchen board' })).toBeVisible();
     await setup.getByRole('link', { name: 'Import your menu' }).click();
     await page.locator('textarea').first().fill('Mains:\nTest soup 7.50');
-    await page.getByRole('button', { name: 'Import menu', exact: true }).click();
+    await expect(page.getByText('1 dish', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Import 1 dish', exact: true }).click();
     await expect(page.getByRole('link', { name: 'Continue to table QR codes' })).toBeVisible();
     const health = await page.request.get('/api/health');
     expect((await health.json()).trialDays).toBe(45);

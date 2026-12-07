@@ -7,6 +7,7 @@ import { Restaurant } from "@/lib/types";
 import { TableGrid } from "@/components/table-grid";
 import { elapsedFrom, isAwaitingKitchen, syncIsStale, ticketStatusLabel, useNow, useOrderStream } from "@/lib/use-order-stream";
 import Link from "next/link";
+import { LaunchChecklist } from "@/components/launch-checklist";
 import { useEffect, useState } from "react";
 
 export default function FloorPage() {
@@ -67,6 +68,13 @@ export default function FloorPage() {
       setPickupBusy(null);
     }
   }
+
+  const queueCard = (
+    <section className="card p-5">
+      <h2 className="display text-2xl">Live kitchen queue</h2>
+      <p className="mt-1 text-sm text-[var(--ink-soft)]">Tap Kitchen in the sidebar to bump items or print KOTs.</p>
+    </section>
+  );
 
   return (
     <div className="p-5 md:p-8">
@@ -168,22 +176,7 @@ export default function FloorPage() {
                 )}
               </section>
 
-              {live.length === 0 && canSetUp ? (
-                <section className="card p-5" aria-labelledby="first-order-heading">
-                  <h2 id="first-order-heading" className="display text-2xl">Set up your first guest order</h2>
-                  <ol className="mt-4 list-decimal space-y-3 pl-5 text-sm text-[var(--ink-soft)]">
-                    <li><Link href="/app/menu?setup=1" className="font-semibold text-[var(--ink)] underline">Import your menu</Link> by pasting your dishes and prices.</li>
-                    <li><Link href="/app/tables" className="font-semibold text-[var(--ink)] underline">Download a table QR</Link> from Tables. Print it and scan it from a phone.</li>
-                    <li>Open the guest menu from that scan, or use <strong>Preview guest menu</strong> in Tables. Send a practice order with a note for the kitchen.</li>
-                    <li><Link href="/app/kitchen" className="font-semibold text-[var(--ink)] underline">Check the kitchen board</Link> for that ticket, then cancel the practice order before service.</li>
-                  </ol>
-                </section>
-              ) : (
-                <section className="card p-5">
-                  <h2 className="display text-2xl">Live kitchen queue</h2>
-                  <p className="mt-1 text-sm text-[var(--ink-soft)]">Tap Kitchen in the sidebar to bump items or print KOTs.</p>
-                </section>
-              )}
+              {canSetUp ? <LaunchChecklist fallback={queueCard} /> : queueCard}
             </div>
           </>
         )}

@@ -835,6 +835,19 @@ export async function dispatch(request: NextRequest, segments: string[]): Promis
       return json(await svc.reports.saveCashCount(user!, body ?? {}));
     }
 
+    if (method === 'GET' && path === '/reports/setup') {
+      assertRole(user!, 'manager');
+      return json(await svc.reports.setupProgress(user!.restaurantId));
+    }
+
+    if (method === 'GET' && path === '/reports/tips') {
+      assertRole(user!, 'manager');
+      const params = request.nextUrl.searchParams;
+      const today = new Date().toISOString().slice(0, 10);
+      // Default: this month so far.
+      return json(await svc.reports.tips(user!.restaurantId, params.get('from') || `${today.slice(0, 8)}01`, params.get('to') || today));
+    }
+
     if (method === 'GET' && path === '/reports/day') {
       assertRole(user!, 'manager');
       return json(await svc.reports.day(user!.restaurantId, request.nextUrl.searchParams.get('date') ?? undefined));
@@ -855,7 +868,11 @@ export async function dispatch(request: NextRequest, segments: string[]): Promis
     }
 
     if (method === 'GET' && path === '/billing/status') {
-      return json(await svc.billing.status(user!.restaurantId));
+      const status = await svc.billing.status(user!.restaurantId);
+      // Trial value shown next to the subscribe button; kept out of status() because guards call it per request.
+      if (status.status !== 'trialing') return json(status);
+      const { servedOrders } = await svc.reports.setupProgress(user!.restaurantId);
+      return json({ ...status, ordersServed: servedOrders });
     }
 
     if (PAYMENTS_ENABLED && method === 'POST' && path === '/billing/portal') {

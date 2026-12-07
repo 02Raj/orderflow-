@@ -22,6 +22,7 @@ interface Preset {
   taxInclusive: boolean;
   regionLabel?: string;
   regions?: TaxRegion[];
+  fiscalNote?: string;
 }
 
 const KITCHEN_TYPES = [
@@ -441,6 +442,11 @@ export default function SignupPage() {
                   {hint ? (
                     <p className="rounded-xl bg-[var(--paper)] px-3.5 py-2.5 text-xs text-[var(--ink-soft)]">
                       Tax preset: <strong className="text-[var(--ink)]">{hint}</strong>
+                    </p>
+                  ) : null}
+                  {preset?.fiscalNote ? (
+                    <p role="note" className="rounded-xl border border-[var(--rule)] bg-[var(--ticket)] px-3.5 py-2.5 text-xs leading-5">
+                      <strong>Till law:</strong> {preset.fiscalNote}
                     </p>
                   ) : null}
                 </div>
