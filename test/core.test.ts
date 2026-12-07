@@ -23,6 +23,19 @@ test('US tax-exclusive adds tax on top', () => {
   assert.equal(totals.totalMinor, 1088);
 });
 
+test('discount rounding cannot make a zero-value tax group negative', () => {
+  const totals = computeBill([
+    { grossMinor: 1, taxRateBp: 0 },
+    { grossMinor: 1, taxRateBp: 100 },
+    { grossMinor: 1, taxRateBp: 200 },
+    { grossMinor: 1, taxRateBp: 300 },
+    { grossMinor: 0, taxRateBp: 10_000 },
+  ], { taxRateBp: 0, taxInclusive: false }, 1);
+  assert.equal(totals.subtotalMinor, 3);
+  assert.equal(totals.taxMinor, 0);
+  assert.equal(totals.totalMinor, 3);
+});
+
 test('NYC vs Texas sales tax is exclusive and different', async () => {
   const { resolveRegion } = await import('../src/server/auth/tax-regions');
   const nyc = resolveRegion('US', 'NYC');

@@ -1,11 +1,10 @@
 /**
- * Dish photo storage. Production uses Supabase Storage over its REST API (no SDK);
+ * Dish photo storage uses provider REST APIs without an SDK;
  * tests inject the in-memory store. Object paths are always generated server-side.
  */
 export interface ImageStorage {
-  put(path: string, bytes: Uint8Array, contentType: string): Promise<void>;
-  remove(path: string): Promise<void>;
-  publicUrl(path: string): string;
+  put(path: string, bytes: Uint8Array, contentType: string): Promise<string>;
+  remove(path: string, url?: string): Promise<void>;
   /** Returns the object path for a URL this store issued, else null. */
   pathFromUrl(url: string): string | null;
 }
@@ -51,6 +50,7 @@ export class SupabaseImageStorage extends UrlPrefixStorage implements ImageStora
       body: bytes as BodyInit,
     });
     if (!res.ok) throw new Error(`Storage upload failed (${res.status}): ${await res.text().catch(() => '')}`);
+    return this.publicUrl(path);
   }
 
   async remove(path: string) {
@@ -60,6 +60,84 @@ export class SupabaseImageStorage extends UrlPrefixStorage implements ImageStora
       body: JSON.stringify({ prefixes: [path] }),
     });
     if (!res.ok) throw new Error(`Storage delete failed (${res.status})`);
+  }
+}
+
+const IMAGEKIT_FOLDER = '/ordernflow-menu';
+const imageKitPath = /^[\w-]+\/[\w-]+\/[\w-]+\.(?:webp|jpg)$/;
+
+export class ImageKitImageStorage implements ImageStorage {
+  private readonly authorization: string;
+
+  constructor(privateKey: string) {
+    this.authorization = `Basic ${Buffer.from(`${privateKey}:`).toString('base64')}`;
+  }
+
+  private async request(url: string, options: RequestInit = {}) {
+    return fetch(url, {
+      ...options,
+      headers: { authorization: this.authorization },
+      redirect: 'error',
+      signal: AbortSignal.timeout(12_000),
+      cache: 'no-store',
+    });
+  }
+
+  pathFromUrl(url: string) {
+    const prefix = /^https:\/\/ik\.imagekit\.io\/[\w-]+\/ordernflow-menu\//;
+    const base = prefix.exec(url)?.[0];
+    const path = base ? url.slice(base.length) : '';
+    return imageKitPath.test(path) ? path : null;
+  }
+
+  async put(path: string, bytes: Uint8Array, contentType: string) {
+    if (!imageKitPath.test(path)) throw new Error('Invalid dish photo path');
+    const separator = path.lastIndexOf('/');
+    const filename = path.slice(separator + 1);
+    const body = new FormData();
+    body.set('file', new Blob([Uint8Array.from(bytes)], { type: contentType }), filename);
+    body.set('fileName', filename);
+    body.set('folder', `${IMAGEKIT_FOLDER}/${path.slice(0, separator)}`);
+    body.set('useUniqueFileName', 'false');
+    body.set('overwriteFile', 'false');
+    body.set('isPrivateFile', 'false');
+
+    const res = await this.request('https://upload.imagekit.io/api/v1/files/upload', { method: 'POST', body });
+    if (!res.ok) throw new Error(`ImageKit upload failed (${res.status})`);
+    const uploaded: { fileId?: string; filePath?: string; url?: string } = await res.json();
+    if (typeof uploaded.url !== 'string' || this.pathFromUrl(uploaded.url) !== path) {
+      if (uploaded.filePath === `${IMAGEKIT_FOLDER}/${path}` && typeof uploaded.fileId === 'string' && uploaded.fileId) {
+        await this.deleteFile(uploaded.fileId).catch(() => undefined);
+      }
+      throw new Error('ImageKit returned an unexpected dish photo URL');
+    }
+    return uploaded.url;
+  }
+
+  async remove(path: string) {
+    if (!imageKitPath.test(path)) return;
+    const fullPath = `${IMAGEKIT_FOLDER}/${path}`;
+    const folder = fullPath.slice(0, fullPath.lastIndexOf('/') + 1);
+    const limit = 100;
+    for (let skip = 0; ; skip += limit) {
+      const query = new URLSearchParams({ path: folder, type: 'file', limit: String(limit), skip: String(skip) });
+      const res = await this.request(`https://api.imagekit.io/v1/files?${query}`);
+      if (res.status === 404) return;
+      if (!res.ok) throw new Error(`ImageKit photo lookup failed (${res.status})`);
+      const assets: { filePath?: string; fileId?: string }[] = await res.json();
+      const file = assets.find((asset) => asset.filePath === fullPath && typeof asset.fileId === 'string' && asset.fileId);
+      if (file?.fileId) {
+        await this.deleteFile(file.fileId);
+        return;
+      }
+      if (assets.length < limit) return;
+    }
+  }
+
+  private async deleteFile(fileId: string) {
+    if (!/^[\w-]+$/.test(fileId)) throw new Error('ImageKit returned an invalid file ID');
+    const res = await this.request(`https://api.imagekit.io/v1/files/${encodeURIComponent(fileId)}`, { method: 'DELETE' });
+    if (!res.ok && res.status !== 404) throw new Error(`ImageKit photo delete failed (${res.status})`);
   }
 }
 
@@ -75,6 +153,7 @@ export class MemoryImageStorage extends UrlPrefixStorage implements ImageStorage
       throw new Error('upload failed');
     }
     this.objects.set(path, { bytes, contentType });
+    return this.publicUrl(path);
   }
   async remove(path: string) {
     this.objects.delete(path);
@@ -84,6 +163,15 @@ export class MemoryImageStorage extends UrlPrefixStorage implements ImageStorage
 export function imageStorageFromEnv(): ImageStorage | null {
   const url = process.env.SUPABASE_URL?.replace(/\/+$/, '');
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!url || !key) return null;
-  return new SupabaseImageStorage(url, key, process.env.SUPABASE_STORAGE_BUCKET || 'menu-images');
+  const supabase = url && key ? new SupabaseImageStorage(url, key, process.env.SUPABASE_STORAGE_BUCKET || 'menu-images') : null;
+  const imageKitKey = process.env.IMAGEKIT_PRIVATE_KEY?.trim();
+  if (!imageKitKey) return supabase;
+
+  const imageKit = new ImageKitImageStorage(imageKitKey);
+  if (!supabase) return imageKit;
+  return {
+    put: (path, bytes, type) => imageKit.put(path, bytes, type),
+    pathFromUrl: (url) => imageKit.pathFromUrl(url) ?? supabase.pathFromUrl(url),
+    remove: (path, url) => url && supabase.pathFromUrl(url) === path ? supabase.remove(path) : imageKit.remove(path),
+  };
 }

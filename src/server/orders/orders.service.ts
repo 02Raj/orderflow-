@@ -11,6 +11,7 @@ import { normalizeAllergens } from '../../lib/allergens';
 import type { ModifierGroup } from '../../lib/types';
 import { tableBillVersion } from '../../lib/table-bill';
 import { resolvePaymentMethods } from '../../lib/payment-methods';
+import { redeemPickupPromo } from './promo-codes.service';
 
 const LEGACY_PAYMENT_METHODS = ['cash', 'card_terminal', 'upi'];
 
@@ -42,6 +43,7 @@ export interface GuestOrderInput {
   tipMinor?: unknown;
   pickupPhone?: unknown;
   scheduledFor?: unknown;
+  promoCode?: unknown;
 }
 
 const isMinor = (value: unknown, max: number): value is number =>
@@ -95,13 +97,13 @@ export class OrdersService {
       throw new BadRequestException('This venue is not taking QR orders right now');
     }
     const takeaway = fulfillmentType === 'takeaway';
+    if (input.promoCode !== undefined && (!takeaway || input.channel === 'staff')) {
+      throw new BadRequestException('Promo codes are for guest pickup orders.');
+    }
     const resolvedLines = await this.resolveLines(input.restaurantId, input.lines, (item) => itemTaxRateBp(item, restaurant, takeaway));
     const profile = venueTaxProfile(restaurant, takeaway);
-    const totals = computeBill(resolvedLines.map((line) => ({ grossMinor: line.unitPriceMinor * line.quantity, taxRateBp: line.taxRateBp })), profile);
+    const billLines = resolvedLines.map((line) => ({ grossMinor: line.unitPriceMinor * line.quantity, taxRateBp: line.taxRateBp }));
     const tipMinor = input.tipMinor ?? 0;
-    if (!isMinor(tipMinor, totals.totalMinor) || (tipMinor > 0 && !restaurant.tipsEnabled)) {
-      throw new BadRequestException('Choose a tip up to the order total.');
-    }
     const phone = typeof input.pickupPhone === 'string' ? input.pickupPhone.trim() : '';
     if ((input.pickupPhone != null && typeof input.pickupPhone !== 'string') || !/^[+\d][\d ()-]{5,24}$|^$/.test(phone)) {
       throw new BadRequestException('Enter a valid phone number, or leave it blank.');
@@ -112,9 +114,6 @@ export class OrdersService {
       throw new BadRequestException('Choose a pickup time within the next 7 days.');
     }
     if ((phone || scheduledFor) && fulfillmentType !== 'takeaway') throw new BadRequestException('Pickup details are for takeaway orders.');
-    if (input.expectedTotalMinor !== undefined && input.expectedTotalMinor !== totals.totalMinor) {
-      throw new HttpError(409, 'Your total changed. Review the updated cart before sending.', { error: 'menu_changed' });
-    }
     const createdAt = new Date();
     const businessDate = businessDateFor(createdAt, restaurant.timezone);
     const orderId = randomUUID();
@@ -126,6 +125,16 @@ export class OrdersService {
           [input.restaurantId, input.clientRef],
         );
         if (duplicate) return duplicate.id;
+        const promo = input.promoCode === undefined ? null : await redeemPickupPromo(
+          tx, input.restaurantId, input.promoCode, billLines.reduce((sum, line) => sum + line.grossMinor, 0),
+        );
+        const totals = computeBill(billLines, profile, promo?.discount);
+        if (!isMinor(tipMinor, totals.totalMinor) || (tipMinor > 0 && !restaurant.tipsEnabled)) {
+          throw new BadRequestException('Choose a tip up to the order total.');
+        }
+        if (input.expectedTotalMinor !== undefined && input.expectedTotalMinor !== totals.totalMinor) {
+          throw new HttpError(409, 'Your total changed. Review the updated cart before sending.', { error: 'menu_changed' });
+        }
         const sessionId = table && fulfillmentType === 'dine_in'
           ? await this.openTableSession(tx, input.restaurantId, table.id)
           : null;
@@ -143,9 +152,9 @@ export class OrdersService {
                            note, client_ref, created_at, tax_rate_snapshot_bp, tax_inclusive_snapshot, table_session_id, guest_bill_key_hash,
                            allergy_request, allergy_note, service_charge_minor, municipality_fee_minor,
                            service_charge_bp_snapshot, municipality_fee_bp_snapshot, fees_taxable_snapshot,
-                           tip_minor, pickup_phone, scheduled_for)
+                           tip_minor, pickup_phone, scheduled_for, discount_minor, discount_reason)
        values ($1, $2, $3, $4, $5, $6, $7, 'new', $8, $9, $10, $11, 0, $12, $13, $14, $15, $16, $17, $18, $19, $20,
-               $21, $22, $23, $24, $25, $26, $27, $28)`,
+               $21, $22, $23, $24, $25, $26, $27, $28, $29, $30)`,
       [
         orderId,
         input.restaurantId,
@@ -175,6 +184,8 @@ export class OrdersService {
         tipMinor,
         phone || null,
         scheduledFor?.toISOString() ?? null,
+        promo?.discount ?? 0,
+        promo ? `Promo code: ${promo.code}` : null,
       ],
         );
 

@@ -114,9 +114,6 @@ export default function LoginPage() {
         </Link>
       </p>
       <div className="mt-12">
-        <Link href="/admin" className="mb-4 inline-block text-sm text-[var(--ink-soft)] underline">
-          Platform admin
-        </Link>
         <SiteFooter />
       </div>
     </main>

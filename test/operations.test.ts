@@ -58,7 +58,7 @@ after(async () => {
 describe('site identity', () => {
   test('public domain and mailboxes are ordernflow.com', () => {
     assert.equal(SITE_DOMAIN, 'ordernflow.com');
-    assert.equal(SITE_URL, 'https://ordernflow.com');
+    assert.equal(SITE_URL, 'https://www.ordernflow.com');
     assert.equal(MAIL.hello, 'hello@ordernflow.com');
     assert.equal(MAIL.privacy, 'hello@ordernflow.com');
     assert.equal(MAIL.security, 'hello@ordernflow.com');

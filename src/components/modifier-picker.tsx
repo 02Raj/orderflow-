@@ -1,5 +1,6 @@
 "use client";
 
+import { useGuestLanguage } from "@/components/guest-language";
 import { useId } from "react";
 import { modifierSelectionError } from "@/lib/modifiers";
 import type { MenuItem } from "@/lib/types";
@@ -10,11 +11,12 @@ export function ModifierPicker({ item, selected, onChange, money }: {
   onChange: (ids: string[]) => void;
   money: (minor: number) => string;
 }) {
+  const { language, t } = useGuestLanguage();
   const id = useId();
   const groups = item.modifierGroups ?? [];
   const extras = item.modifiers.filter((option) => !option.groupId);
   const error = modifierSelectionError(groups, item.modifiers, selected);
-  const sections = extras.length ? [...groups, { id: "", name: "Optional extras", minChoices: 0, maxChoices: extras.length }] : groups;
+  const sections = extras.length ? [...groups, { id: "", name: t("optionalExtras"), minChoices: 0, maxChoices: extras.length }] : groups;
   return (
     <div className="space-y-3">
       {sections.map((group) => {
@@ -25,10 +27,10 @@ export function ModifierPicker({ item, selected, onChange, money }: {
         return <fieldset key={group.id} className="space-y-2">
           <legend className="font-semibold">{group.name}</legend>
           {group.id && <p className="text-xs text-[var(--ink-soft)]">{group.minChoices === group.maxChoices
-            ? `Choose ${group.minChoices} · Required`
-            : group.minChoices === 0 ? `Choose up to ${group.maxChoices} · Optional` : `Choose ${group.minChoices} to ${group.maxChoices} · Required`}</p>}
+            ? t("chooseExact", { min: group.minChoices })
+            : group.minChoices === 0 ? t("chooseOptional", { max: group.maxChoices }) : t("chooseRange", { min: group.minChoices, max: group.maxChoices })}</p>}
           {single && group.minChoices === 0 && <label className="flex min-h-10 items-center gap-2 px-3 text-sm">
-            <input type="radio" name={`${id}-${group.id}`} checked={!picked.length} onChange={() => onChange(outside)} /> None
+            <input type="radio" name={`${id}-${group.id}`} checked={!picked.length} onChange={() => onChange(outside)} /> {t("none")}
           </label>}
           {options.map((option) => {
             const checked = selected.includes(option.id);
@@ -46,7 +48,7 @@ export function ModifierPicker({ item, selected, onChange, money }: {
           })}
         </fieldset>;
       })}
-      {error && <p aria-live="polite" className="text-xs text-[var(--ink-soft)]">{error}</p>}
+      {error && <p aria-live="polite" className="text-xs text-[var(--ink-soft)]">{language === "en" ? error : t("checkOptions")}</p>}
     </div>
   );
 }

@@ -366,3 +366,26 @@ create table if not exists guest_feedback (
 );
 create index if not exists guest_feedback_restaurant_idx on guest_feedback (restaurant_id, created_at desc);
 alter table guest_feedback enable row level security;
+
+create table if not exists daily_summary_emails (
+  restaurant_id uuid not null references restaurants (id) on delete cascade,
+  business_date date not null,
+  sent_at timestamptz not null default now(),
+  primary key (restaurant_id, business_date)
+);
+alter table daily_summary_emails enable row level security;
+
+create table if not exists pickup_promos (
+  restaurant_id uuid not null references restaurants (id) on delete cascade,
+  code text not null check (code ~ '^
+  [A-Z0-9][A-Z0-9-]{2,31}$'),
+  kind text not null check (kind in ('percent', 'fixed')),
+  value integer not null check (value between 1 and 100000000 and (kind <> 'percent' or value <= 10000)),
+  minimum_minor integer not null default 0 check (minimum_minor >= 0),
+  use_limit integer check (use_limit > 0),
+  uses integer not null default 0 check (uses >= 0),
+  enabled boolean not null default true,
+  created_at timestamptz not null default now(),
+  primary key (restaurant_id, code)
+);
+alter table pickup_promos enable row level security;

@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { IBM_Plex_Sans, Source_Serif_4 } from "next/font/google";
 import "./globals.css";
 import { RegisterSw } from "@/components/register-sw";
+import { SITE_URL } from "@/lib/site";
 
 const sans = IBM_Plex_Sans({
   variable: "--font-sans",
@@ -16,7 +17,7 @@ const serif = Source_Serif_4({
 });
 
 export const metadata: Metadata = {
-  metadataBase: new URL(process.env.APP_PUBLIC_URL ?? "https://ordernflow.com"),
+  metadataBase: new URL(SITE_URL),
   title: "OrderNFlow — QR ordering for restaurants worldwide",
   description:
     "Guests scan a table QR. The kitchen sees the ticket in real time. Browser POS for independent restaurants in any market — no hardware lock-in.",

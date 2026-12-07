@@ -54,11 +54,13 @@ export class MenuService {
     return this.images;
   }
 
-  /** Deletes a replaced photo, but only one this store issued under this restaurant's folder. */
-  private async discardImage(restaurantId: string, url: string | null) {
-    const path = url && this.images?.pathFromUrl(url);
-    if (!path || !path.startsWith(`${restaurantId}/`)) return;
-    await this.images!.remove(path).catch((err) => console.error('Could not delete old dish photo', err));
+  /** Deletes a replaced photo only from the folder for this restaurant and dish. */
+  private async discardImage(restaurantId: string, itemId: string, url: string | null) {
+    const store = this.images;
+    if (!store || !url) return;
+    const path = store.pathFromUrl(url);
+    if (!path?.startsWith(`${restaurantId}/${itemId}/`)) return;
+    await store.remove(path, url).catch((err) => console.error('Could not delete old dish photo', err));
   }
 
   /** Uploads a new photo, swaps it in atomically, then removes the previous one. */
@@ -71,8 +73,7 @@ export class MenuService {
     }
     await this.findItem(user.restaurantId, itemId);
     const path = `${user.restaurantId}/${itemId}/${randomUUID()}.${IMAGE_TYPES[type]}`;
-    await store.put(path, bytes, type);
-    const url = store.publicUrl(path);
+    const url = await store.put(path, bytes, type);
     let previous: string | null;
     try {
       previous = await this.db.transaction(async (tx) => {
@@ -89,10 +90,10 @@ export class MenuService {
         return row.imageUrl;
       });
     } catch (err) {
-      await store.remove(path).catch(() => undefined);
+      await store.remove(path, url).catch(() => undefined);
       throw err;
     }
-    await this.discardImage(user.restaurantId, previous);
+    await this.discardImage(user.restaurantId, itemId, previous);
     await this.audit.record({
       restaurantId: user.restaurantId,
       userId: user.id,
@@ -117,7 +118,7 @@ export class MenuService {
       ]);
       return row.imageUrl;
     });
-    await this.discardImage(user.restaurantId, previous);
+    await this.discardImage(user.restaurantId, itemId, previous);
     await this.audit.record({
       restaurantId: user.restaurantId,
       userId: user.id,

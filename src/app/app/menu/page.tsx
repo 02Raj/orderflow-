@@ -5,6 +5,7 @@ import { AllergenDialog, AllergenStatus } from "@/components/allergen-info";
 import { DishPhotoDialog } from "@/components/dish-photo";
 import { ModifierGroupEditor } from "@/components/modifier-group-editor";
 import { api, formatMoney } from "@/lib/api";
+import { dishThumbnail } from "@/lib/dish-thumbnail";
 import { getToken } from "@/lib/session";
 import { MenuCategory, MenuItem, Restaurant } from "@/lib/types";
 import Link from "next/link";
@@ -152,8 +153,10 @@ export default function MenuPage() {
           {item.imageUrl ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img
-              src={item.imageUrl}
+              {...dishThumbnail(item.imageUrl, 48)}
               alt=""
+              loading="lazy"
+              decoding="async"
               className="h-12 w-12 rounded-lg object-cover"
             />
           ) : null}

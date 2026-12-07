@@ -65,6 +65,10 @@ Copy `.env.example` to `.env.local` and configure as needed:
 | `DATABASE_URL` | Production | Leave unset for local embedded PGlite. In production, set to your **Supabase Transaction Pooler URI** (port `6543`). |
 | `PGLITE_PATH` | No | Local PGlite data directory (default `.data/pglite`). |
 
+### Dish photo uploads
+
+Set `IMAGEKIT_PRIVATE_KEY` in the server environment, then open **Menu → dish → Upload photo**. The browser compresses photos to at most 300 KB before upload. ImageKit returns the delivery URL used by both the table QR and pickup menus. Server uploads use the private key alone. Supabase Storage remains available with `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` and the existing bucket settings.
+
 ### Email & Platform Admin (Optional)
 
 | Variable | Required? | Purpose |

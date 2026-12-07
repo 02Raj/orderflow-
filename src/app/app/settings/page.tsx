@@ -2,6 +2,7 @@
 
 import { PageHeader } from "@/components/ui";
 import { OrderingScheduleEditor } from "@/components/ordering-schedule";
+import { PickupPromoManager } from "@/components/pickup-promo-manager";
 import { api, formatMoney } from "@/lib/api";
 import { getToken, saveSession, type SessionUser } from "@/lib/session";
 import { readKitchenTargets } from "@/lib/kitchen-targets";
@@ -510,6 +511,7 @@ export default function SettingsPage() {
             </div>}
             {pickupMessage && <p className="mt-2 text-sm" role="status">{pickupMessage}</p>}
           </div>
+          <PickupPromoManager key={restaurant.id} currency={restaurant.currency} locale={restaurant.locale} />
         {PAYMENTS_ENABLED ? (
         <div id="billing" className="card scroll-mt-4 p-5">
           <h2 className="display text-2xl">Billing</h2>

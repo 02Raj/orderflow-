@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createHash, randomUUID } from 'node:crypto';
 import { dispatchAdmin } from './admin';
+import { sendDailySalesSummaries } from './reports/daily-summary.service';
 import { userFromToken, type VenueSession } from './jwt';
 import { HttpError, UnauthorizedException, NotFoundException, BadRequestException } from './errors';
 import { assertRole } from './roles';
@@ -12,6 +13,7 @@ import { DEMO_ENABLED, DEMO_SLUG } from '../lib/demo';
 import { getServices } from './services';
 import type { AuthenticatedUser, OrderStatus } from './common/types';
 import { isOrderingOpen, type Restaurant } from './restaurants/restaurants.service';
+import { createPickupPromo, findPickupPromo, listPickupPromos, setPickupPromoEnabled } from './orders/promo-codes.service';
 
 const PUBLIC_PATHS = new Set([
   'GET /health',
@@ -143,6 +145,14 @@ export async function dispatch(request: NextRequest, segments: string[]): Promis
   try {
     if (segments[0] === 'admin') return await dispatchAdmin(request, path);
     const svc = await getServices();
+    if ((method === 'GET' || method === 'POST') && path === '/cron/daily-summary') {
+      const secret = process.env.CRON_SECRET;
+      if (!secret || request.headers.get('authorization') !== `Bearer ${secret}`) {
+        throw new UnauthorizedException('Invalid cron authorization');
+      }
+      const date = request.nextUrl.searchParams.get('date') ?? undefined;
+      return json(await sendDailySalesSummaries(svc.db, { date }));
+    }
     const publicRoute = isPublic(method, path);
     const user = publicRoute ? null : await requireUser(request, svc.auth);
 
@@ -338,6 +348,20 @@ export async function dispatch(request: NextRequest, segments: string[]): Promis
       assertRole(user!, 'owner');
       const body = await readJson<Record<string, unknown>>(request);
       return json(await svc.restaurants.update(user!, body as Partial<Restaurant>));
+    }
+
+    if (path === '/restaurant/pickup-promos' && (method === 'GET' || method === 'POST')) {
+      assertRole(user!, 'manager');
+      if (method === 'GET') return json(await listPickupPromos(svc.db, user!.restaurantId));
+      const body = await readJson<Record<string, unknown>>(request);
+      return json(await createPickupPromo(svc.db, user!.restaurantId, body), 201);
+    }
+
+    const managedPromo = method === 'PATCH' ? match(path, '/restaurant/pickup-promos/:code') : null;
+    if (managedPromo) {
+      assertRole(user!, 'manager');
+      const body = await readJson<{ enabled?: unknown }>(request);
+      return json(await setPickupPromoEnabled(svc.db, user!.restaurantId, managedPromo.code, body?.enabled));
     }
 
     if (method === 'PATCH' && path === '/restaurant/ordering') {
@@ -674,6 +698,18 @@ export async function dispatch(request: NextRequest, segments: string[]): Promis
       return json(await svc.orders.requestAssistance(table.restaurantId, table.tableId, body?.kind));
     }
 
+    const promoRoute = method === 'POST' ? match(path, '/public/venues/:slug/pickup/promo') : null;
+    if (promoRoute) {
+      throttle(clientKey(request, 'pickup-promo'), 20, 60);
+      if (!DEMO_ENABLED && promoRoute.slug === DEMO_SLUG) throw new NotFoundException('Restaurant not found');
+      const restaurant = await svc.restaurants.findBySlug(promoRoute.slug);
+      if (!restaurant.pickupEnabled || !isOrderingOpen(restaurant) || (await svc.billing.status(restaurant.id)).accessBlocked) {
+        throw new BadRequestException('This restaurant is not taking pickup orders right now.');
+      }
+      const body = await readJson<{ code?: unknown }>(request);
+      return json(await findPickupPromo(svc.db, restaurant.id, body?.code));
+    }
+
     const suffix = method === 'POST' ? '/orders' : '';
     const guestRoute = method === 'GET' || method === 'POST'
       ? match(path, `/public/venues/:slug/tables/:token${suffix}`) ??
@@ -711,6 +747,7 @@ export async function dispatch(request: NextRequest, segments: string[]): Promis
           pickupPhone?: unknown;
           scheduledFor?: unknown;
           expectedTotalMinor?: number;
+          promoCode?: unknown;
           lines: { menuItemId: string; quantity: number; note?: string; modifierIds?: string[]; expectedUnitPriceMinor?: number }[];
         }>(request);
         if (!body || (body.customerName !== undefined && (typeof body.customerName !== 'string' || body.customerName.length > 80)) ||
@@ -732,6 +769,7 @@ export async function dispatch(request: NextRequest, segments: string[]): Promis
           scheduledFor: pickup ? body.scheduledFor : undefined,
           lines: body.lines,
           expectedTotalMinor: body.expectedTotalMinor,
+          promoCode: body.promoCode,
         }, async () => {
           if (table) {
             throttle(clientKey(request, `dine-in:${table.tableId}`), 24, 60);
@@ -774,6 +812,7 @@ export async function dispatch(request: NextRequest, segments: string[]): Promis
           label: table.label,
         } : null,
         orderingEnabled: published && !billing.accessBlocked && isOrderingOpen(restaurant),
+        orderingReason: pickup ? 'pickup' : billing.accessBlocked ? 'paused' : 'closed',
         orderingMessage: pickup ? 'Online pickup is unavailable right now.' : billing.accessBlocked
           ? 'Digital ordering is unavailable right now.' : 'QR ordering is closed right now. Please order with a team member.',
         menu,

@@ -9,6 +9,7 @@ import { RegionPicker } from "@/components/region-picker";
 import { LocalPriceHint, SavingsCalculator } from "@/components/savings-calculator";
 import { ServicePreview } from "@/components/service-preview";
 import { BILLING_INTERVALS, BILLING_PRICES, YEARLY_SAVINGS } from "@/lib/billing-prices";
+import { blogPath, blogPosts } from "@/lib/blog";
 import { PAYMENTS_ENABLED } from "@/lib/payments";
 import { MAIL, SITE_URL } from "@/lib/site";
 
@@ -24,6 +25,14 @@ export const metadata: Metadata = {
   description,
   alternates: { canonical: SITE_URL },
   openGraph: { title, description, url: SITE_URL, type: "website", siteName: "OrderNFlow" },
+};
+
+const siteSchema = {
+  "@context": "https://schema.org",
+  "@graph": [
+    { "@type": "WebSite", "@id": `${SITE_URL}/#website`, name: "OrderNFlow", url: `${SITE_URL}/`, publisher: { "@id": `${SITE_URL}/#organization` } },
+    { "@type": "Organization", "@id": `${SITE_URL}/#organization`, name: "OrderNFlow", url: `${SITE_URL}/`, logo: `${SITE_URL}/icon-512.png` },
+  ],
 };
 
 const trustPoints = ["No credit card", "0% order commission", "Works in any browser", "Ready in 5 mins"];
@@ -340,6 +349,9 @@ export default function HomePage() {
             <a className="shrink-0 py-1.5 hover:text-[var(--ink)]" href="#faq">
               FAQ
             </a>
+            <Link className="shrink-0 py-1.5 hover:text-[var(--ink)]" href="/blog">
+              Blog
+            </Link>
           </nav>
           <div className="flex shrink-0 items-center gap-3 sm:gap-4">
             <Link href={loginHref} className="py-2 text-sm font-semibold hover:underline">
@@ -353,6 +365,7 @@ export default function HomePage() {
       </header>
 
       <main>
+        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(siteSchema).replace(/</g, "\\u003c") }} />
         {/* Hero */}
         <section className="mx-auto grid max-w-7xl items-center gap-10 px-4 py-10 sm:px-6 sm:py-14 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] lg:gap-12 lg:px-8 lg:py-18">
           <div>
@@ -687,6 +700,23 @@ export default function HomePage() {
               ))}
             </div>
           </div>
+        </section>
+
+        <section aria-labelledby="blog-guides" className="mx-auto max-w-7xl px-4 pb-14 sm:px-6 lg:px-8">
+          <div className="flex flex-wrap items-baseline justify-between gap-3 border-t border-[var(--rule)] pt-7">
+            <h2 id="blog-guides" className="display text-3xl tracking-tight">Restaurant ordering guides</h2>
+            <Link href="/blog" className="font-semibold text-[var(--chili-dark)] underline underline-offset-4">Browse the blog</Link>
+          </div>
+          <ul className="mt-4 grid gap-x-6 sm:grid-cols-3">
+            {blogPosts.slice(0, 3).map(({ slug, title, description }) => (
+              <li key={slug} className="border-b border-[var(--rule)] py-4">
+                <h3 className="display text-xl leading-tight">
+                  <Link href={blogPath(slug)} className="underline-offset-4 hover:underline">{title}</Link>
+                </h3>
+                <p className="mt-2 text-sm leading-relaxed text-[var(--ink-soft)]">{description}</p>
+              </li>
+            ))}
+          </ul>
         </section>
 
         {/* Bottom CTA */}

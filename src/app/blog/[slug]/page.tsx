@@ -1,0 +1,142 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { blogCover, blogPath, blogPosts, findBlogPost } from "@/lib/blog";
+import { SITE_URL } from "@/lib/site";
+
+type ArticleParams = { params: Promise<{ slug: string }> };
+
+const author = { "@type": "Organization", "@id": `${SITE_URL}/#organization`, name: "OrderNFlow", url: `${SITE_URL}/` };
+const socialImage = { url: `${SITE_URL}${blogCover.src}`, width: 1440, height: 960, alt: blogCover.alt };
+
+export const dynamicParams = false;
+
+export function generateStaticParams() {
+  return blogPosts.map(({ slug }) => ({ slug }));
+}
+
+export async function generateMetadata({ params }: ArticleParams): Promise<Metadata> {
+  const post = findBlogPost((await params).slug);
+  if (!post) notFound();
+  const { description, title } = post;
+  const canonical = `${SITE_URL}${blogPath(post.slug)}`;
+  return {
+    title: `${title} | OrderNFlow`,
+    description,
+    alternates: { canonical },
+    openGraph: { type: "article", siteName: "OrderNFlow", url: canonical, title, description, section: post.category, images: [socialImage] },
+    twitter: { card: "summary_large_image", title, description, images: [socialImage] },
+  };
+}
+
+export default async function ArticlePage({ params }: ArticleParams) {
+  const post = findBlogPost((await params).slug);
+  if (!post) notFound();
+  const canonical = `${SITE_URL}${blogPath(post.slug)}`;
+  const related = post.related.flatMap((slug) => {
+    const guide = findBlogPost(slug);
+    return guide ? [guide] : [];
+  });
+  const breadcrumbs = [
+    { name: "Home", item: SITE_URL },
+    { name: "Blog", item: `${SITE_URL}/blog` },
+    { name: post.title, item: canonical },
+  ];
+  const structuredData = {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "BlogPosting",
+        "@id": `${canonical}#article`,
+        url: canonical,
+        mainEntityOfPage: canonical,
+        headline: post.title,
+        description: post.description,
+        articleSection: post.category,
+        inLanguage: "en",
+        author,
+        publisher: author,
+      },
+      {
+        "@type": "BreadcrumbList",
+        itemListElement: breadcrumbs.map((crumb, i) => ({ "@type": "ListItem", position: i + 1, ...crumb })),
+      },
+    ],
+  };
+
+  return (
+    <main className="mx-auto max-w-6xl px-5 pb-16 sm:px-8 sm:pb-24">
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData).replace(/</g, "\\u003c") }} />
+      <nav aria-label="Breadcrumb" className="flex items-center gap-2 pt-8 text-sm text-[var(--ink-soft)]">
+        <Link href="/" className="hover:underline">Home</Link>
+        <span aria-hidden="true">/</span>
+        <Link href="/blog" className="hover:underline">Blog</Link>
+        <span aria-hidden="true">/</span>
+        <span aria-current="page" className="truncate">{post.title}</span>
+      </nav>
+
+      <article className="mt-7">
+        <header className="border-b border-[var(--rule)] pb-8 sm:pb-10">
+          <p className="text-xs font-semibold uppercase tracking-[0.13em] text-[var(--chili-dark)]">{post.category}</p>
+          <h1 className="display mt-3 max-w-4xl text-4xl leading-tight tracking-tight sm:text-6xl">{post.title}</h1>
+          <p className="mt-5 max-w-3xl text-lg leading-relaxed text-[var(--ink-soft)] sm:text-xl">{post.intro}</p>
+          <p className="mt-5 text-sm font-semibold">By OrderNFlow</p>
+        </header>
+
+        <div className="mt-8 grid gap-8 sm:mt-11 lg:grid-cols-[14rem_minmax(0,44rem)] lg:gap-12">
+          <nav aria-label="On this page" className="self-start rounded-xl border border-[var(--rule)] bg-[var(--ticket)] p-4 lg:sticky lg:top-6">
+            <p className="text-sm font-semibold">On this page</p>
+            <ul className="mt-3 space-y-2 text-sm leading-snug text-[var(--ink-soft)]">
+              {post.sections.map((section, i) => (
+                <li key={section.title}><a href={`#section-${i + 1}`} className="underline-offset-2 hover:underline">{section.title}</a></li>
+              ))}
+            </ul>
+          </nav>
+          <div className="space-y-8">
+            {post.sections.map((section, i) => (
+              <section key={section.title} aria-labelledby={`section-${i + 1}`}>
+                <h2 id={`section-${i + 1}`} className="display scroll-mt-6 text-2xl leading-tight sm:text-3xl">{section.title}</h2>
+                {section.paragraphs.map((paragraph) => <p key={paragraph} className="mt-3 leading-7">{paragraph}</p>)}
+                {section.checklist && (
+                  <ul className="mt-4 list-disc space-y-2 rounded-xl border border-[var(--rule)] bg-[var(--ticket)] py-4 pe-5 ps-9 leading-relaxed">
+                    {section.checklist.map((item) => <li key={item}>{item}</li>)}
+                  </ul>
+                )}
+              </section>
+            ))}
+            {post.sources && (
+              <section aria-labelledby="sources-heading">
+                <h2 id="sources-heading" className="display text-2xl">Further reading</h2>
+                <ul className="mt-3 space-y-2">
+                  {post.sources.map((source) => (
+                    <li key={source.url}><a href={source.url} className="text-[var(--chili-dark)] underline underline-offset-4">{source.label}</a></li>
+                  ))}
+                </ul>
+              </section>
+            )}
+            <aside className="rounded-xl bg-[var(--board)] p-5 text-[var(--ticket)] sm:p-7">
+              <h2 className="display text-2xl">See a guest order reach the kitchen</h2>
+              <div className="mt-4 flex flex-wrap gap-3">
+                <Link href="/demo" className="btn bg-[var(--ticket)] text-[var(--ink)]">Open the demo</Link>
+                <Link href="/#pricing" className="btn border border-[var(--ticket)]">View pricing</Link>
+              </div>
+            </aside>
+          </div>
+        </div>
+      </article>
+
+      <section className="mt-12 border-t border-[var(--rule)] pt-6 sm:mt-16" aria-labelledby="related-guides">
+        <h2 id="related-guides" className="display text-2xl">Related guides</h2>
+        <ul className="mt-4 grid gap-3 sm:grid-cols-2">
+          {related.map((guide) => (
+            <li key={guide.slug}>
+              <Link href={blogPath(guide.slug)} className="flex h-full items-center justify-between gap-3 rounded-xl border border-[var(--rule)] bg-[var(--ticket)] p-4 font-semibold underline-offset-4 hover:underline">
+                {guide.title}<span aria-hidden="true" className="text-[var(--chili-dark)]">→</span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </section>
+    </main>
+  );
+}

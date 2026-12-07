@@ -1,6 +1,8 @@
 "use client";
 
 import { FormEvent, useState } from "react";
+import { useGuestLanguage } from "@/components/guest-language";
+import { guestTag } from "@/lib/guest-language";
 import { api } from "@/lib/api";
 import { ALLERGENS, DIETARY_TAGS, allergenLabel, dietaryLabel } from "@/lib/allergens";
 import type { MenuItem } from "@/lib/types";
@@ -20,26 +22,28 @@ export function AllergenStatus({ item }: { item: MenuItem }) {
 
 /** Guest-facing declared allergen information, shown before ordering. */
 export function GuestAllergenInfo({ item, requested }: { item: MenuItem; requested: string[] }) {
+  const { language, t } = useGuestLanguage();
+  const label = (key: string) => guestTag(language, key);
   const conflicts = item.allergensConfirmed ? (item.allergens ?? []).filter((key) => requested.includes(key)) : [];
   return (
     <span className="mt-1.5 block text-xs">
       {item.dietary?.length ? (
-        <span className="mr-1.5 inline-flex flex-wrap gap-1 align-middle">
+        <span className="me-1.5 inline-flex flex-wrap gap-1 align-middle">
           {item.dietary.map((key) => (
-            <span key={key} className="rounded-full bg-[#cfe3d6] px-2 py-0.5 font-semibold text-[#1e3d2e]">{dietaryLabel(key)}</span>
+            <span key={key} className="rounded-full bg-[#cfe3d6] px-2 py-0.5 font-semibold text-[#1e3d2e]">{label(key)}</span>
           ))}
         </span>
       ) : null}
       {!item.allergensConfirmed ? (
-        <span className="text-[var(--ink-soft)]">Allergen info: please ask staff</span>
+        <span className="text-[var(--ink-soft)]">{t("askAllergens")}</span>
       ) : item.allergens?.length ? (
-        <span className="text-[var(--ink-soft)]">Contains: {item.allergens.map(allergenLabel).join(", ")}</span>
+        <span className="text-[var(--ink-soft)]">{t("contains", { allergens: item.allergens.map(label).join(", ") })}</span>
       ) : (
-        <span className="text-[var(--ink-soft)]">No regulated allergens</span>
+        <span className="text-[var(--ink-soft)]">{t("noRegulatedAllergens")}</span>
       )}
       {conflicts.length ? (
         <span className="mt-1 block font-semibold text-[var(--chili-dark)]" role="note">
-          ⚠ Contains your allergy: {conflicts.map(allergenLabel).join(", ")}
+          ⚠ {t("allergyConflict", { allergens: conflicts.map(label).join(", ") })}
         </span>
       ) : null}
     </span>

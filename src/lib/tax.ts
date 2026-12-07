@@ -40,14 +40,18 @@ export function computeBill(lines: BillLine[], profile: TaxProfile, discountMino
   // A discount or comp lowers the taxable price, spread across rates in proportion to their share.
   const grossTotal = [...byRate.values()].reduce((sum, gross) => sum + gross, 0);
   const discount = Math.min(Math.max(0, discountMinor), grossTotal);
-  let discountLeft = discount;
-  const rates = [...byRate.keys()];
-  rates.forEach((rate, index) => {
-    const gross = byRate.get(rate)!;
-    const share = index === rates.length - 1 ? discountLeft : Math.min(discountLeft, Math.round((discount * gross) / grossTotal));
-    discountLeft -= share;
-    byRate.set(rate, gross - share);
-  });
+  if (discount > 0) {
+    let discountLeft = discount;
+    let grossLeft = grossTotal;
+    for (const [rate, gross] of byRate) {
+      grossLeft -= gross;
+      const rounded = Math.round((discount * gross) / grossTotal);
+      // Each rate can absorb only its own gross, and the remaining rates need enough to absorb the remainder.
+      const share = Math.max(discountLeft - grossLeft, Math.min(gross, discountLeft, rounded));
+      discountLeft -= share;
+      byRate.set(rate, gross - share);
+    }
+  }
   let netMinor = 0;
   let taxMinor = 0;
   for (const [rate, gross] of byRate) {
