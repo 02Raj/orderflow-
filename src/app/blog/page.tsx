@@ -1,26 +1,50 @@
 import type { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
-import { blogCover, blogPath, blogPosts } from "@/lib/blog";
+import { BLOG_UPDATED_AT, blogCover, blogPath, blogPosts } from "@/lib/blog";
 import { SITE_URL } from "@/lib/site";
 
 const title = "Restaurant Ordering & Kitchen Guides | OrderNFlow Blog";
-const description = "Practical guides for independent restaurants and cafés on QR ordering, kitchen displays, menu allergens and choosing restaurant software.";
+const description =
+  "Practical guides for restaurants and cafés in the US, UK, UAE, Europe, Canada and Australia on QR ordering, kitchen displays, VAT, allergens and choosing a POS.";
 const canonical = `${SITE_URL}/blog`;
 const image = { url: `${SITE_URL}${blogCover.src}`, width: 1440, height: 960, alt: blogCover.alt };
 
 export const metadata: Metadata = {
   title,
   description,
+  keywords: ["restaurant blog", "QR ordering guide", "kitchen display system", "restaurant POS comparison", "restaurant VAT", "menu allergens"],
   alternates: { canonical },
   openGraph: { type: "website", siteName: "OrderNFlow", url: canonical, title, description, images: [image] },
   twitter: { card: "summary_large_image", title, description, images: [image] },
+};
+
+const structuredData = {
+  "@context": "https://schema.org",
+  "@type": "Blog",
+  "@id": `${canonical}#blog`,
+  url: canonical,
+  name: "OrderNFlow restaurant ordering guides",
+  description,
+  inLanguage: "en",
+  dateModified: BLOG_UPDATED_AT,
+  publisher: { "@id": `${SITE_URL}/#organization` },
+  blogPost: blogPosts.map((post) => ({
+    "@type": "BlogPosting",
+    "@id": `${SITE_URL}${blogPath(post.slug)}#article`,
+    url: `${SITE_URL}${blogPath(post.slug)}`,
+    headline: post.title,
+    description: post.description,
+    datePublished: post.publishedAt,
+    dateModified: post.updatedAt,
+  })),
 };
 
 export default function BlogPage() {
   const [featured, ...guides] = blogPosts;
   return (
     <main className="mx-auto max-w-6xl px-5 pb-16 sm:px-8 sm:pb-24">
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData).replace(/</g, "\\u003c") }} />
       <div className="pb-7 pt-9 sm:pb-9 sm:pt-13">
         <nav aria-label="Breadcrumb" className="mb-5 flex items-center gap-2 text-sm text-[var(--ink-soft)]">
           <Link href="/" className="hover:underline">Home</Link>

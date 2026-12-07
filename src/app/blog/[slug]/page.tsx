@@ -8,6 +8,9 @@ type ArticleParams = { params: Promise<{ slug: string }> };
 
 const author = { "@type": "Organization", "@id": `${SITE_URL}/#organization`, name: "OrderNFlow", url: `${SITE_URL}/` };
 const socialImage = { url: `${SITE_URL}${blogCover.src}`, width: 1440, height: 960, alt: blogCover.alt };
+const signupHref = `${(process.env.NEXT_PUBLIC_APP_URL ?? "").replace(/\/$/, "")}/signup`;
+const dateLabel = (iso: string) =>
+  new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 
 export const dynamicParams = false;
 
@@ -18,13 +21,18 @@ export function generateStaticParams() {
 export async function generateMetadata({ params }: ArticleParams): Promise<Metadata> {
   const post = findBlogPost((await params).slug);
   if (!post) notFound();
-  const { description, title } = post;
+  const { description } = post;
+  const title = post.seoTitle ?? post.title;
   const canonical = `${SITE_URL}${blogPath(post.slug)}`;
   return {
     title: `${title} | OrderNFlow`,
     description,
+    keywords: post.keywords,
     alternates: { canonical },
-    openGraph: { type: "article", siteName: "OrderNFlow", url: canonical, title, description, section: post.category, images: [socialImage] },
+    openGraph: {
+      type: "article", siteName: "OrderNFlow", url: canonical, title, description, section: post.category, images: [socialImage],
+      publishedTime: post.publishedAt, modifiedTime: post.updatedAt, tags: post.keywords,
+    },
     twitter: { card: "summary_large_image", title, description, images: [socialImage] },
   };
 }
@@ -52,11 +60,24 @@ export default async function ArticlePage({ params }: ArticleParams) {
         mainEntityOfPage: canonical,
         headline: post.title,
         description: post.description,
+        abstract: post.quickAnswer,
         articleSection: post.category,
+        keywords: post.keywords.join(", "),
+        datePublished: post.publishedAt,
+        dateModified: post.updatedAt,
+        image: socialImage.url,
         inLanguage: "en",
         author,
         publisher: author,
+        isPartOf: { "@type": "Blog", "@id": `${SITE_URL}/blog#blog`, url: `${SITE_URL}/blog` },
       },
+      ...(post.faqs?.length
+        ? [{
+            "@type": "FAQPage",
+            "@id": `${canonical}#faq`,
+            mainEntity: post.faqs.map(({ q, a }) => ({ "@type": "Question", name: q, acceptedAnswer: { "@type": "Answer", text: a } })),
+          }]
+        : []),
       {
         "@type": "BreadcrumbList",
         itemListElement: breadcrumbs.map((crumb, i) => ({ "@type": "ListItem", position: i + 1, ...crumb })),
@@ -80,8 +101,18 @@ export default async function ArticlePage({ params }: ArticleParams) {
           <p className="text-xs font-semibold uppercase tracking-[0.13em] text-[var(--chili-dark)]">{post.category}</p>
           <h1 className="display mt-3 max-w-4xl text-4xl leading-tight tracking-tight sm:text-6xl">{post.title}</h1>
           <p className="mt-5 max-w-3xl text-lg leading-relaxed text-[var(--ink-soft)] sm:text-xl">{post.intro}</p>
-          <p className="mt-5 text-sm font-semibold">By OrderNFlow</p>
+          <p className="mt-5 text-sm">
+            <span className="font-semibold">By OrderNFlow</span>
+            <span className="text-[var(--ink-soft)]">
+              {" · "}Updated <time dateTime={post.updatedAt}>{dateLabel(post.updatedAt)}</time>
+            </span>
+          </p>
         </header>
+
+        <section aria-labelledby="quick-answer" className="mt-8 max-w-3xl rounded-xl border border-[var(--rule)] border-l-4 border-l-[var(--chili)] bg-[var(--ticket)] p-5 sm:mt-10 sm:p-6">
+          <h2 id="quick-answer" className="text-xs font-semibold uppercase tracking-[0.13em] text-[var(--chili-dark)]">Quick answer</h2>
+          <p className="mt-2 text-base leading-7 sm:text-lg">{post.quickAnswer}</p>
+        </section>
 
         <div className="mt-8 grid gap-8 sm:mt-11 lg:grid-cols-[14rem_minmax(0,44rem)] lg:gap-12">
           <nav aria-label="On this page" className="self-start rounded-xl border border-[var(--rule)] bg-[var(--ticket)] p-4 lg:sticky lg:top-6">
@@ -104,6 +135,19 @@ export default async function ArticlePage({ params }: ArticleParams) {
                 )}
               </section>
             ))}
+            {post.faqs && post.faqs.length > 0 && (
+              <section aria-labelledby="faq-heading">
+                <h2 id="faq-heading" className="display text-2xl leading-tight sm:text-3xl">Frequently asked questions</h2>
+                <div className="mt-3 divide-y divide-[var(--rule)] border-y border-[var(--rule)]">
+                  {post.faqs.map(({ q, a }) => (
+                    <details key={q} className="py-1">
+                      <summary className="cursor-pointer py-3 font-semibold">{q}</summary>
+                      <p className="pb-4 leading-7 text-[var(--ink-soft)]">{a}</p>
+                    </details>
+                  ))}
+                </div>
+              </section>
+            )}
             {post.sources && (
               <section aria-labelledby="sources-heading">
                 <h2 id="sources-heading" className="display text-2xl">Further reading</h2>
@@ -116,10 +160,18 @@ export default async function ArticlePage({ params }: ArticleParams) {
             )}
             <aside className="rounded-xl bg-[var(--board)] p-5 text-[var(--ticket)] sm:p-7">
               <h2 className="display text-2xl">See a guest order reach the kitchen</h2>
+              <p className="mt-2 text-sm leading-6 text-[#e1d3c6]">
+                QR ordering, a kitchen display and split bills in any browser. US$29 per location per month, 0% commission, 45-day free trial.
+              </p>
               <div className="mt-4 flex flex-wrap gap-3">
-                <Link href="/demo" className="btn bg-[var(--ticket)] text-[var(--ink)]">Open the demo</Link>
-                <Link href="/#pricing" className="btn border border-[var(--ticket)]">View pricing</Link>
+                <Link href="/demo" className="btn bg-[var(--ticket)] text-[var(--ink)]">Open the live demo</Link>
+                <Link href={signupHref} className="btn border border-[var(--ticket)]">Start 45-day free trial</Link>
               </div>
+              <p className="mt-4 text-sm">
+                <Link href="/#compare" className="underline underline-offset-4">Compare with Toast, Square, Foodics and GloriaFood</Link>
+                {" · "}
+                <Link href="/#pricing" className="underline underline-offset-4">View pricing</Link>
+              </p>
             </aside>
           </div>
         </div>

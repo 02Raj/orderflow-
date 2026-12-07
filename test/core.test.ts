@@ -117,3 +117,23 @@ test('service charge is for table orders only and a single-rate bill matches the
   const legacy = computeTotals(1650, { taxRateBp: 2000, taxInclusive: true });
   assert.deepEqual(computeBill([{ grossMinor: 1000 }, { grossMinor: 650 }], { taxRateBp: 2000, taxInclusive: true }), legacy);
 });
+
+test('blog keeps indexed slugs and has answer-engine-ready content', async () => {
+  const { blogPosts, findBlogPost } = await import('../src/lib/blog');
+  const indexed = [
+    'tableside-ordering-qr-and-waiters', 'allergen-information-digital-menus', 'qr-ordering-bars-food-trucks-hotels',
+    'tablet-kitchen-display-setup', 'qr-ordering-vs-restaurant-pos', 'restaurant-qr-ordering-cost',
+    'choose-qr-ordering-software', 'how-to-get-guests-to-use-qr-ordering', 'qr-ordering-rollout-mistakes',
+  ];
+  for (const slug of indexed) assert.ok(findBlogPost(slug), `indexed slug removed: ${slug}`);
+  assert.equal(new Set(blogPosts.map((p) => p.slug)).size, blogPosts.length);
+  for (const post of blogPosts) {
+    const words = post.quickAnswer.trim().split(/\s+/).length;
+    assert.ok(words >= 40 && words <= 60, `${post.slug} quickAnswer has ${words} words`);
+    assert.match(post.publishedAt, /^\d{4}-\d{2}-\d{2}$/);
+    assert.ok(post.updatedAt >= post.publishedAt, `${post.slug} updatedAt before publishedAt`);
+    assert.ok(post.keywords.length > 0 && (post.faqs?.length ?? 0) > 0, post.slug);
+    assert.ok(post.description.length <= 160, `${post.slug} description is ${post.description.length} chars`);
+    for (const slug of post.related) assert.ok(findBlogPost(slug), `${post.slug} links to missing ${slug}`);
+  }
+});

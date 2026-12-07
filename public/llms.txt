@@ -1,0 +1,39 @@
+# OrderNFlow
+
+> OrderNFlow is a browser-based restaurant POS for independent cafés, pubs, bars, food trucks and restaurants. Guests order from a table QR code, waiters order from a phone, and pickup guests order from a shareable link; every order lands on one live kitchen display system (KDS). It runs in any modern browser on devices the venue already owns, with no hardware lock-in and 0% commission on orders.
+
+## Pricing
+
+- US$29 per location per month, or US$290 per location per year.
+- 0% OrderNFlow commission on orders. The venue's own card processor fees still apply.
+- 45-day free trial with full access. No card required.
+- No long-term contract.
+
+## Regions
+
+Built for the United States, United Kingdom, United Arab Emirates (Dubai), Europe, Australia, Canada and India. Signup presets for 30+ countries set currency, timezone and VAT, GST or sales tax (inclusive or exclusive).
+
+## Key features
+
+- QR code table ordering, waiter ordering (Floor mode) and online pickup ordering
+- Live kitchen display system with stations, all-day counts, sound alerts and auto-reconnect
+- Table bills: split equally or by item, part-payments, tips (10/15/18/20% or custom), discounts and table transfers
+- Tax-ready receipts: VAT/GST/sales tax, per-dish and takeaway rates, service charge, Dubai municipality fee, tax number and TAX INVOICE heading
+- Allergens: the 14 regulated allergens per dish, guest allergy notes and kitchen ticket alerts
+- Staff logins with PIN switching, a table status grid, Z-report with cash drawer count, multi-branch support
+- Guest call-staff and request-bill buttons, upsell suggestions and review prompts
+- Payments stay on the venue's existing card terminal, cash, EFTPOS or UPI; an optional payment link can be shown to guests
+
+## Not included (by design)
+
+Inventory and recipe costing, payroll and HR, native apps, delivery-marketplace integrations and built-in card processing.
+
+## Links
+
+- [Home](https://www.ordernflow.com/): product overview, comparison and FAQ
+- [Live demo](https://www.ordernflow.com/demo): try guest ordering and the kitchen display without signing up
+- [Pricing](https://www.ordernflow.com/#pricing): monthly and yearly plans
+- [Compare](https://www.ordernflow.com/#compare): OrderNFlow vs Toast, Square, SumUp, Lightspeed, Foodics and GloriaFood
+- [Blog](https://www.ordernflow.com/blog): restaurant ordering, kitchen display, tax and allergen guides
+- [Help](https://www.ordernflow.com/help): setup and service help
+- [Security](https://www.ordernflow.com/security), [Privacy](https://www.ordernflow.com/privacy), [DPA](https://www.ordernflow.com/dpa)

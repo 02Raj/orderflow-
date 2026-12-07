@@ -20,20 +20,40 @@ const signupHref = `${APP_ORIGIN}/signup`;
 const description =
   "QR ordering, a live kitchen display, split bills, tips and tax-ready receipts for cafés, pubs and restaurants in the US, UK, Europe, Canada, Australia and the UAE. Any browser, 0% commission.";
 
+const keywords = [
+  "browser restaurant POS",
+  "QR code table ordering",
+  "kitchen display system KDS",
+  "zero commission restaurant ordering",
+  "GloriaFood alternative",
+  "Toast alternative",
+  "Foodics alternative",
+  "restaurant POS UK",
+  "restaurant POS Dubai",
+];
+
 export const metadata: Metadata = {
   title,
   description,
+  keywords,
   alternates: { canonical: SITE_URL },
   openGraph: { title, description, url: SITE_URL, type: "website", siteName: "OrderNFlow" },
+  twitter: { card: "summary_large_image", title, description },
 };
 
-const siteSchema = {
-  "@context": "https://schema.org",
-  "@graph": [
-    { "@type": "WebSite", "@id": `${SITE_URL}/#website`, name: "OrderNFlow", url: `${SITE_URL}/`, publisher: { "@id": `${SITE_URL}/#organization` } },
-    { "@type": "Organization", "@id": `${SITE_URL}/#organization`, name: "OrderNFlow", url: `${SITE_URL}/`, logo: `${SITE_URL}/icon-512.png` },
-  ],
-};
+const featureList = [
+  "QR code table ordering",
+  "Waiter ordering from a phone",
+  "Online pickup ordering with pickup numbers",
+  "Kitchen display system (KDS) with stations",
+  "Split bills equally or by item",
+  "Tips, discounts and table transfers",
+  "VAT, GST and sales tax receipts with service charge and municipality fee",
+  "14-allergen menus with kitchen alerts",
+  "Staff PIN switching and table status grid",
+  "Z-report with cash drawer count",
+  "Multi-branch and 30+ country presets",
+];
 
 const trustPoints = ["No credit card", "0% order commission", "Works in any browser", "Ready in 5 mins"];
 
@@ -233,7 +253,7 @@ const includedFeatures = [
 
 const linkClass = "font-semibold text-[var(--ink)] underline";
 
-const questions: [string, ReactNode][] = [
+const questions: [question: string, answer: ReactNode, plainAnswer?: string][] = [
   [
     "Does every guest have to scan a QR?",
     "No. Waiters can ring up orders from their phone using Floor mode, and pickup guests can order from a shareable link. Every path feeds the same kitchen screen.",
@@ -283,6 +303,7 @@ const questions: [string, ReactNode][] = [
       </Link>
       .
     </>,
+    "Yes. You stay the controller of your guests' data and OrderNFlow acts as your processor. Our Data Processing Agreement, privacy policy and security overview are published on this site.",
   ],
   [
     "What happens if the Wi-Fi drops during service?",
@@ -301,6 +322,48 @@ const questions: [string, ReactNode][] = [
     "Most venues are ready in about 5 minutes: create a venue, paste your menu, print a table QR and send a test ticket before service.",
   ],
 ];
+
+const siteSchema = {
+  "@context": "https://schema.org",
+  "@graph": [
+    { "@type": "WebSite", "@id": `${SITE_URL}/#website`, name: "OrderNFlow", url: `${SITE_URL}/`, publisher: { "@id": `${SITE_URL}/#organization` } },
+    { "@type": "Organization", "@id": `${SITE_URL}/#organization`, name: "OrderNFlow", url: `${SITE_URL}/`, logo: `${SITE_URL}/icon-512.png` },
+    {
+      "@type": "SoftwareApplication",
+      "@id": `${SITE_URL}/#software`,
+      name: "OrderNFlow",
+      url: `${SITE_URL}/`,
+      description,
+      applicationCategory: "BusinessApplication",
+      applicationSubCategory: "Restaurant POS",
+      operatingSystem: "Web browser",
+      publisher: { "@id": `${SITE_URL}/#organization` },
+      featureList,
+      offers: BILLING_INTERVALS.map((interval) => ({
+        "@type": "Offer",
+        name: `${BILLING_PRICES[interval].name} plan`,
+        price: String(BILLING_PRICES[interval].amount),
+        priceCurrency: "USD",
+        url: `${SITE_URL}/#pricing`,
+        priceSpecification: {
+          "@type": "UnitPriceSpecification",
+          price: BILLING_PRICES[interval].amount,
+          priceCurrency: "USD",
+          unitCode: interval === "monthly" ? "MON" : "ANN",
+          referenceQuantity: { "@type": "QuantitativeValue", value: 1, unitCode: interval === "monthly" ? "MON" : "ANN" },
+        },
+      })),
+    },
+    {
+      "@type": "FAQPage",
+      "@id": `${SITE_URL}/#faq`,
+      mainEntity: questions.flatMap(([question, answer, plainAnswer]) => {
+        const text = typeof answer === "string" ? answer : plainAnswer;
+        return text ? [{ "@type": "Question", name: question, acceptedAnswer: { "@type": "Answer", text } }] : [];
+      }),
+    },
+  ],
+};
 
 function SectionIntro({ eyebrow, title, copy, center = false }: { eyebrow: string; title: string; copy?: string; center?: boolean }) {
   return (
@@ -377,7 +440,7 @@ export default function HomePage() {
               Serve every order <span className="text-[var(--chili)]">on time.</span>
             </h1>
             <p className="mt-5 max-w-lg text-lg leading-7 text-[var(--ink-soft)]">
-              Table QR, waiter and pickup orders land on one live kitchen screen — in your currency, with your local tax, on the devices you already own.
+              A browser restaurant POS with QR code table ordering: table, waiter and pickup orders land on one kitchen display system (KDS) — in your currency, with your local tax, on the devices you already own.
             </p>
             <div className="mt-7 flex flex-wrap gap-3">
               <Link href={signupHref} className="btn btn-chili min-h-12 px-6 text-base">
@@ -468,7 +531,7 @@ export default function HomePage() {
           <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
             <div className="flex flex-wrap items-end justify-between gap-6">
               <SectionIntro
-                eyebrow="Interactive product tour"
+                eyebrow="Browser restaurant POS · Interactive tour"
                 title="Every screen your restaurant needs, in one browser tab"
                 copy="Click around: 86 a dish, bump a ticket, send a waiter order, or flip between tax-inclusive and tax-exclusive pricing."
               />
@@ -538,8 +601,8 @@ export default function HomePage() {
             <SectionIntro
               center
               eyebrow="Choose the right setup for your venue"
-              title="Compare restaurant ordering tools"
-              copy="How a browser-based ordering and kitchen setup compares with the POS systems cafés use in the US, UK, Europe, Australia and the UAE."
+              title="A Toast, Square, Foodics or GloriaFood alternative?"
+              copy="How a browser-based ordering and kitchen setup compares with the POS systems cafés use in the US, UK, Europe, Canada, Australia and the UAE."
             />
 
             <div className="mt-10 overflow-hidden rounded-2xl border border-[var(--rule)] bg-[var(--ticket)] shadow-[var(--shadow-sm)]">
@@ -599,7 +662,7 @@ export default function HomePage() {
                 <p className="inline-flex items-center gap-2 rounded-full border border-[#514438] bg-[#211b16] px-3 py-1 text-xs font-semibold text-[#edb39f]">
                   45-day free trial included · No card required
                 </p>
-                <h2 className="display mt-4 text-3xl tracking-tight sm:text-5xl">QR ordering and kitchen tools in one flat plan.</h2>
+                <h2 className="display mt-4 text-3xl tracking-tight sm:text-5xl">Zero-commission QR ordering and KDS in one flat plan.</h2>
                 <p className="mt-3 text-base text-[#e4d7c5]">
                   Same features with monthly or yearly billing. Use the devices you already have and pay zero OrderNFlow commission on orders.
                 </p>
