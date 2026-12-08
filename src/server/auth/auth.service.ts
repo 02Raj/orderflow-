@@ -9,6 +9,7 @@ import { COUNTRY_PRESETS, CountryPreset, presetWithRegions, resolvePreset } from
 import { BadRequestException, ForbiddenException, HttpError, NotFoundException, UnauthorizedException } from '../errors';
 import { Jwt, type VenueSession } from '../jwt';
 import { PAYMENTS_ENABLED } from '../../lib/payments';
+import { MAIL } from '../../lib/site';
 import { DEMO_ENABLED, DEMO_SLUG } from '../../lib/demo';
 import type { VenueLocation } from '../../lib/types';
 
@@ -362,9 +363,8 @@ export class AuthService {
   async requestPasswordReset(emailInput: string) {
     const production = process.env.NODE_ENV === 'production';
     const key = process.env.RESEND_API_KEY;
-    const from = process.env.PASSWORD_RESET_FROM;
     const origin = process.env.APP_PUBLIC_URL;
-    if (production && (!key || !from || !origin?.startsWith('https://'))) {
+    if (production && (!key || !origin?.startsWith('https://'))) {
       throw new HttpError(503, 'Password reset email is unavailable. Contact venue support.');
     }
     const email = emailInput.trim().toLowerCase();
@@ -393,7 +393,7 @@ export class AuthService {
           headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
           signal: AbortSignal.timeout(8000),
           body: JSON.stringify({
-            from, to: [email], subject: 'Reset your OrderNFlow password',
+            from: MAIL.sender, to: [email], subject: 'Reset your OrderNFlow password',
             text: `Reset your password within 30 minutes: ${resetUrl}\nIf you did not request this, ignore this email.`,
           }),
         });

@@ -71,10 +71,12 @@ Set `IMAGEKIT_PRIVATE_KEY` in the server environment, then open **Menu → dish 
 
 ### Email & Platform Admin (Optional)
 
+All public contact links and app email senders use `hello@ordernflow.com`.
+Verify the `ordernflow.com` domain with Resend and set `RESEND_API_KEY` to enable outbound email.
+
 | Variable | Required? | Purpose |
 | --- | --- | --- |
-| `RESEND_API_KEY` | For reset emails | Resend API key for password reset emails in production. |
-| `PASSWORD_RESET_FROM` | For reset emails | Verified sender address (e.g. `OrderNFlow <support@ordernflow.com>`). |
+| `RESEND_API_KEY` | For outbound email | Resend API key for password reset emails and daily summaries. |
 | `PLATFORM_ADMIN_EMAIL` | Optional | Enables platform admin console when paired with password & session secret. |
 | `PLATFORM_ADMIN_PASSWORD` | Optional | Strong password (16+ chars) for platform admin. |
 | `PLATFORM_ADMIN_SESSION_SECRET` | Optional | Random secret (32+ chars) for platform admin sessions. |
@@ -129,7 +131,7 @@ Seeded demo staff sign-ins are enabled in development and off by default in prod
 - **Production Checklist:**
   1. Set `JWT_SECRET`, `DATABASE_URL`, and the canonical HTTPS `APP_PUBLIC_URL` for each environment. Decide the value of `NEXT_PUBLIC_PAYMENTS_ENABLED` before building.
   2. Apply `setup-db.mjs` to staging Postgres and verify a backup restore to an isolated database. Apply the same schema to production before deploying the build. Check that `/api/health` returns `status: ok`, `database: postgres`, and the intended payment mode.
-  3. Configure `RESEND_API_KEY` and `PASSWORD_RESET_FROM`. Request a reset from a staging staff account, confirm receipt, and use the delivered HTTPS link.
+  3. Configure `RESEND_API_KEY` and verify `ordernflow.com` in Resend so `hello@ordernflow.com` can send. Request a reset from a staging staff account, confirm receipt, and use the delivered HTTPS link.
   4. If subscriptions are enabled, verify Dodo test checkout, signed webhook delivery to `/api/billing/webhook/dodo`, subscription state, cancellation, and invoice access. Switch to live keys, product IDs, and signing secret together. For Stripe, register `/api/billing/webhook/stripe` and check the billing portal.
   5. Rehearse a shift on staging with printed QRs, an iPhone, an Android phone, a kitchen tablet and the venue's printer. Check chime, kitchen ticket and bill printing, concurrent dine-in and pickup orders, reconnect after Wi-Fi loss, and recovery after a server restart. Confirm each order reaches the kitchen once, then compare recorded payments with cash and terminal totals.
 

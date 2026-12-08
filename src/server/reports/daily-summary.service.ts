@@ -1,5 +1,6 @@
 import { DatabaseService } from '../database/database.service';
 import { businessDateFor } from '../orders/orders.service';
+import { MAIL } from '../../lib/site';
 
 export interface DailySummaryResult {
   checkedVenues: number;
@@ -24,7 +25,6 @@ function formatCurrency(minor: number, currency: string, locale: string): string
 async function defaultResendSend(to: string, subject: string, html: string, text: string): Promise<void> {
   const apiKey = process.env.RESEND_API_KEY;
   if (!apiKey) return;
-  const from = process.env.PASSWORD_RESET_FROM || 'OrderNFlow <hello@ordernflow.com>';
   const res = await fetch('https://api.resend.com/emails', {
     method: 'POST',
     headers: {
@@ -32,7 +32,7 @@ async function defaultResendSend(to: string, subject: string, html: string, text
       authorization: `Bearer ${apiKey}`,
     },
     signal: AbortSignal.timeout(10_000),
-    body: JSON.stringify({ from, to: [to], subject, html, text }),
+    body: JSON.stringify({ from: MAIL.sender, to: [to], subject, html, text }),
   });
   if (!res.ok) {
     const body = await res.text().catch(() => '');
