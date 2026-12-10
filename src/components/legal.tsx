@@ -15,6 +15,7 @@ export function SiteFooter() {
           <Link href="/help">Setup help</Link>
           <Link href="/privacy">Privacy</Link>
           <Link href="/terms">Terms</Link>
+          <Link href="/refund">Refunds</Link>
           <Link href="/dpa">DPA</Link>
           <Link href="/security">Security</Link>
           <a href={`mailto:${MAIL.privacy}`}>{MAIL.privacy}</a>
