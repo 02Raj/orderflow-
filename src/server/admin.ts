@@ -4,6 +4,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { BadRequestException, ForbiddenException, NotFoundException, UnauthorizedException, HttpError } from './errors';
 import { getServices } from './services';
 import { clientKey, throttle } from './throttle';
+import { dispatchOutreach } from './outreach/routes';
 
 const SESSION_COOKIE = 'orderflow_platform_admin';
 const SESSION_AGE = 4 * 60 * 60;
@@ -84,6 +85,15 @@ export async function dispatchAdmin(request: NextRequest, path: string) {
   }
 
   if (request.method === 'POST' && path === '/admin/logout') return sessionResponse('', 0);
+
+  if (path === '/admin/outreach' || path.startsWith('/admin/outreach/')) {
+    if (request.method !== 'GET') {
+      const site = request.headers.get('sec-fetch-site');
+      if (site && site !== 'same-origin' && site !== 'none') throw new ForbiddenException('Open the admin portal directly.');
+    }
+    await requireAdmin(request);
+    return dispatchOutreach(request, path);
+  }
 
   if (request.method === 'GET' && path === '/admin/dashboard') {
     await requireAdmin(request);

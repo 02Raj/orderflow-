@@ -391,3 +391,72 @@ alter table pickup_promos enable row level security;
 -- Repair: an earlier version of this check had a line break inside the regex, so no code could ever match.
 alter table pickup_promos drop constraint if exists pickup_promos_code_check;
 alter table pickup_promos add constraint pickup_promos_code_check check (code ~ '^[A-Z0-9][A-Z0-9-]{2,31}$');
+
+-- Founder outreach (platform admin only). Leads come from a Maps search, drafts from an LLM,
+-- and every message is sent by hand from the founder's own mailbox. Nothing here sends email.
+create table if not exists outreach_leads (
+  id uuid primary key,
+  place_id text,
+  name text not null,
+  category text,
+  address text,
+  city text,
+  country_code text,
+  phone text,
+  website text,
+  email text,
+  other_emails jsonb not null default '[]'::jsonb,
+  rating numeric(2, 1),
+  review_count integer,
+  maps_url text,
+  search_query text,
+  fit_score integer not null default 0,
+  status text not null default 'new' check (status in ('new', 'contacted', 'replied', 'interested', 'demo', 'trial', 'won', 'lost', 'opted_out', 'skipped')),
+  notes text,
+  touches integer not null default 0,
+  last_contacted_at timestamptz,
+  next_follow_up_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create unique index if not exists outreach_leads_place_idx on outreach_leads (place_id) where place_id is not null;
+create index if not exists outreach_leads_status_idx on outreach_leads (status, created_at desc);
+create index if not exists outreach_leads_email_idx on outreach_leads (lower(email)) where email is not null;
+alter table outreach_leads enable row level security;
+
+create table if not exists outreach_messages (
+  id uuid primary key,
+  lead_id uuid not null references outreach_leads (id) on delete cascade,
+  step integer not null check (step between 1 and 3),
+  to_email text not null,
+  subject text not null,
+  body text not null,
+  status text not null default 'draft' check (status in ('draft', 'sent')),
+  model text,
+  created_at timestamptz not null default now(),
+  sent_at timestamptz
+);
+create index if not exists outreach_messages_lead_idx on outreach_messages (lead_id, created_at desc);
+create index if not exists outreach_messages_sent_idx on outreach_messages (sent_at) where status = 'sent';
+alter table outreach_messages enable row level security;
+
+-- Opt-outs outlive the lead row, so a deleted lead is never re-imported and emailed again.
+create table if not exists outreach_suppressions (
+  email text primary key,
+  reason text not null default 'opted_out',
+  created_at timestamptz not null default now()
+);
+alter table outreach_suppressions enable row level security;
+
+create table if not exists outreach_settings (
+  id integer primary key default 1 check (id = 1),
+  sender_name text not null default '',
+  sender_title text not null default 'Founder, OrderNFlow',
+  postal_address text not null default '',
+  gmail_account text not null default '',
+  daily_cap integer not null default 25 check (daily_cap between 1 and 100),
+  offer text not null default '',
+  extra_context text not null default '',
+  updated_at timestamptz not null default now()
+);
+alter table outreach_settings enable row level security;

@@ -9,8 +9,8 @@
     "start": "next start -p 43123 -H 0.0.0.0",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
-    "test": "node --test --import tsx test/core.test.ts test/operations.test.ts",
-    "test:unit": "node --test --import tsx test/core.test.ts test/operations.test.ts",
+    "test": "node --test --import tsx test/core.test.ts test/operations.test.ts test/outreach.test.ts",
+    "test:unit": "node --test --import tsx test/core.test.ts test/operations.test.ts test/outreach.test.ts",
     "test:e2e": "playwright test",
     "test:e2e:ui": "playwright test --ui",
     "test:all": "npm run typecheck && npm test && npm run test:e2e"

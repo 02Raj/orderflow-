@@ -1,0 +1,81 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { NotFoundException } from '../errors';
+import { getServices } from '../services';
+import { throttle } from '../throttle';
+import { leadSourceConfigured, searchBusinesses } from './lead-source';
+import { OutreachService } from './outreach.service';
+import { writeDraft, writerConfigured, writerModel } from './writer';
+
+const UUID = '([\\da-f]{8}-[\\da-f]{4}-[\\da-f]{4}-[\\da-f]{4}-[\\da-f]{12})';
+
+function ok(data: unknown) {
+  return NextResponse.json(data, { headers: { 'Cache-Control': 'private, no-store' } });
+}
+
+async function body(request: NextRequest): Promise<Record<string, unknown>> {
+  const data = await request.json().catch(() => null);
+  return data && typeof data === 'object' ? data as Record<string, unknown> : {};
+}
+
+/** Platform-admin outreach API. The caller has already checked the admin session. */
+export async function dispatchOutreach(request: NextRequest, path: string): Promise<Response> {
+  const { db } = await getServices();
+  const outreach = new OutreachService(db);
+  const method = request.method;
+  const route = path.slice('/admin/outreach'.length) || '/';
+
+  if (method === 'GET' && route === '/overview') {
+    return ok({
+      ...(await outreach.overview()),
+      config: { leadSearch: leadSourceConfigured(), writer: writerConfigured(), model: writerModel() },
+      trialDays: Number(process.env.TRIAL_DAYS ?? 45),
+    });
+  }
+
+  if (method === 'GET' && route === '/leads') {
+    const params = request.nextUrl.searchParams;
+    return ok(await outreach.listLeads({ view: params.get('view'), q: params.get('q'), page: Number(params.get('page') ?? 1) }));
+  }
+
+  if (method === 'PUT' && route === '/settings') {
+    return ok(await outreach.saveSettings(await body(request)));
+  }
+
+  if (method === 'POST' && route === '/search') {
+    // Each search spends paid RapidAPI credits.
+    throttle('outreach-search', 10, 60);
+    const input = await body(request);
+    const query = typeof input.query === 'string' ? input.query : '';
+    const region = typeof input.region === 'string' ? input.region : undefined;
+    const limit = typeof input.limit === 'number' ? input.limit : undefined;
+    const candidates = await searchBusinesses({ query, region, limit });
+    return ok(await outreach.importLeads(candidates, query));
+  }
+
+  let match = route.match(new RegExp(`^/leads/${UUID}$`, 'i'));
+  if (match && method === 'PATCH') return ok(await outreach.updateLead(match[1], await body(request)));
+  if (match && method === 'DELETE') return ok(await outreach.deleteLead(match[1]));
+
+  match = route.match(new RegExp(`^/leads/${UUID}/draft$`, 'i'));
+  if (match && method === 'POST') {
+    throttle('outreach-draft', 30, 60);
+    const context = await outreach.draftContext(match[1]);
+    const draft = await writeDraft({
+      lead: context.lead,
+      step: context.step,
+      previous: context.previous,
+      settings: context.settings,
+      trialDays: Number(process.env.TRIAL_DAYS ?? 45),
+    });
+    return ok(await outreach.saveDraft(context.lead.id, context.step, context.email, draft));
+  }
+
+  match = route.match(new RegExp(`^/messages/${UUID}$`, 'i'));
+  if (match && method === 'PATCH') return ok(await outreach.editDraft(match[1], await body(request)));
+  if (match && method === 'DELETE') return ok(await outreach.discardDraft(match[1]));
+
+  match = route.match(new RegExp(`^/messages/${UUID}/sent$`, 'i'));
+  if (match && method === 'POST') return ok(await outreach.markSent(match[1]));
+
+  throw new NotFoundException('Not found');
+}

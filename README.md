@@ -81,6 +81,10 @@ Verify the `ordernflow.com` domain with Resend and set `RESEND_API_KEY` to enabl
 | `PLATFORM_ADMIN_PASSWORD` | Optional | Strong password (16+ chars) for platform admin. |
 | `PLATFORM_ADMIN_SESSION_SECRET` | Optional | Random secret (32+ chars) for platform admin sessions. |
 
+### Founder outreach (Admin → Outreach)
+
+Lead search (RapidAPI), LLM-drafted cold emails sent by hand from your own Gmail, and follow-up and reply tracking. Set `RAPIDAPI_KEY`, `LLM_API_KEY` and `LLM_MODEL`. Setup, deliverability, the daily routine and the legal checklist are in [docs/OUTREACH.md](docs/OUTREACH.md).
+
 ### Billing (Dodo Payments / Stripe Fallback)
 
 | Variable | Required? | Purpose |
