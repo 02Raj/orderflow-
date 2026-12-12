@@ -1,50 +1,19 @@
 "use client";
 
-import { BrandLink } from "@/components/brand";
+import { BrandMark } from "@/components/brand";
 import { ConfirmDialog } from "@/components/confirm-dialog";
-import { type FormEvent, useEffect, useState } from "react";
 import Link from "next/link";
+import { type FormEvent, type ReactNode, useEffect, useMemo, useState } from "react";
 
 type Directory = "venues" | "users";
-type Venue = {
-  id: string;
-  name: string;
-  country: string;
-  demo: boolean;
-  subscription: string;
-  trialEndsAt: string | null;
-  users: number;
-  recentOrders: number;
-  lastOrderAt: string | null;
-};
-type User = {
-  id: string;
-  name: string;
-  email: string;
-  venueName: string;
-  role: string;
-  demo: boolean;
-  enabled: boolean;
-  lastLoginAt: string | null;
-};
-type Dashboard = {
-  totals: { clients: number; activeVenues: number; users: number; enabledUsers: number; recentUsers: number; recentOrders: number };
-  rows: (Venue | User)[];
-  page: number;
-  hasNext: boolean;
-};
+type Section = "overview" | Directory;
+type Venue = { id: string; name: string; country: string; createdAt: string; demo: boolean; subscription: string; trialEndsAt: string | null; users: number; recentOrders: number; lastOrderAt: string | null };
+type User = { id: string; name: string; email: string; venueName: string; role: string; demo: boolean; enabled: boolean; online: boolean; createdAt: string; lastLoginAt: string | null };
+type Totals = { clients: number; activeVenues: number; users: number; enabledUsers: number; recentUsers: number; liveUsers: number; todayUsers: number; newUsersToday: number; newVenuesToday: number; trials: number; paidVenues: number; atRiskVenues: number; ordersToday: number; ordersYesterday: number; recentOrders: number };
+type Dashboard = { totals: Totals; trend: { date: string; orders: number; userSignIns: number }[]; activity: { type: "order" | "signin" | "venue"; title: string; detail: string; occurredAt: string }[]; rows: (Venue | User)[]; page: number; hasNext: boolean; generatedAt: string };
+type Pending = { kind: "toggle-user"; user: User } | { kind: "delete-user"; user: User } | { kind: "suspend-venue"; venue: Venue } | { kind: "delete-venue"; venue: Venue } | null;
 
-type PendingConfirm =
-  | { kind: "toggle-user"; user: User }
-  | { kind: "delete-user"; user: User }
-  | { kind: "suspend-venue"; venue: Venue }
-  | { kind: "delete-venue"; venue: Venue }
-  | null;
-
-class AdminRequestError extends Error {
-  constructor(message: string, readonly status: number) { super(message); }
-}
-
+class AdminRequestError extends Error { constructor(message: string, readonly status: number) { super(message); } }
 async function adminRequest<T>(path: string, options?: RequestInit): Promise<T> {
   const response = await fetch(`/api/admin/${path}`, { ...options, cache: "no-store" });
   const data = await response.json();
@@ -52,23 +21,35 @@ async function adminRequest<T>(path: string, options?: RequestInit): Promise<T> 
   return data;
 }
 
-function dateLabel(date: string | null, empty: string) {
-  return date ? new Date(date).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : empty;
+function Icon({ name, size = 18 }: { name: string; size?: number }) {
+  const paths: Record<string, ReactNode> = {
+    overview: <><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></>,
+    users: <><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></>,
+    venues: <><path d="M3 21h18M5 21V7l7-4 7 4v14M9 21v-5h6v5M9 9h.01M15 9h.01"/></>,
+    refresh: <><path d="M20 6v5h-5M4 18v-5h5"/><path d="M6.1 9a7 7 0 0 1 11.5-2.6L20 11M4 13l2.4 4.6A7 7 0 0 0 17.9 15"/></>,
+    search: <><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></>,
+    logout: <><path d="M10 17l5-5-5-5M15 12H3M21 19V5a2 2 0 0 0-2-2h-6"/></>,
+    arrow: <><path d="M5 12h14M13 6l6 6-6 6"/></>,
+    bolt: <path d="m13 2-9 12h7l-1 8 9-12h-7z"/>,
+    userPlus: <><path d="M15 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8" cy="7" r="4"/><path d="M19 8v6M22 11h-6"/></>,
+    activity: <path d="M3 12h4l2-7 4 14 2-7h6"/>,
+    order: <><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/></>,
+    chevron: <path d="m9 18 6-6-6-6"/>,
+  };
+  return <svg aria-hidden width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{paths[name]}</svg>;
 }
 
-function shortDate(date: string | null) {
-  return date ? new Date(date).toLocaleDateString(undefined, { dateStyle: "medium" }) : null;
-}
-
-const columns = {
-  venues: ["Venue", "Activity", "Orders (7d)", "Users", "Subscription", "Last order", "Actions"],
-  users: ["User", "Venue", "Role", "Account", "Last sign-in", "Actions"],
-};
+const pct = (a: number, b: number) => b ? Math.round(a / b * 100) : 0;
+const shortDate = (date: string | null) => date ? new Date(date).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : null;
+function relativeTime(date: string) { const seconds = Math.max(0, Math.floor((Date.now() - new Date(date).getTime()) / 1000)); if (seconds < 60) return "Just now"; if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`; if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ago`; if (seconds < 604800) return `${Math.floor(seconds / 86400)}d ago`; return shortDate(date); }
+function initials(name: string) { return name.split(/\s+/).slice(0, 2).map((word) => word[0]).join("").toUpperCase(); }
+function Pill({ children, tone = "neutral" }: { children: ReactNode; tone?: "green" | "amber" | "red" | "blue" | "neutral" }) { const colors = { green: "bg-emerald-50 text-emerald-700 ring-emerald-600/20", amber: "bg-amber-50 text-amber-700 ring-amber-600/20", red: "bg-red-50 text-red-700 ring-red-600/20", blue: "bg-blue-50 text-blue-700 ring-blue-600/20", neutral: "bg-slate-50 text-slate-600 ring-slate-500/20" }; return <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ring-inset ${colors[tone]}`}>{children}</span>; }
 
 export function AdminPortal() {
   const [session, setSession] = useState<"checking" | "signed-out" | "signed-in">("checking");
   const [data, setData] = useState<Dashboard | null>(null);
-  const [view, setView] = useState<Directory>("venues");
+  const [section, setSection] = useState<Section>("overview");
+  const [view, setView] = useState<Directory>("users");
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("");
@@ -79,394 +60,59 @@ export function AdminPortal() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [pending, setPending] = useState<PendingConfirm>(null);
-  const signedOut = session === "signed-out";
+  const [pending, setPending] = useState<Pending>(null);
 
   useEffect(() => {
-    if (signedOut) return;
+    if (session === "signed-out") return;
     const controller = new AbortController();
     const params = new URLSearchParams({ view, q: query, status: filter, page: String(page), venue: venue?.id ?? "" });
-    void adminRequest<Dashboard>(`dashboard?${params}`, { signal: controller.signal })
-      .then((result) => {
-        if (controller.signal.aborted) return;
-        setData(result);
-        setSession("signed-in");
-      }).catch((failure: unknown) => {
-        if (controller.signal.aborted) return;
-        if (failure instanceof AdminRequestError && failure.status === 401) {
-          setData(null);
-          setSession("signed-out");
-        } else {
-          setError(failure instanceof AdminRequestError ? failure.message : "Could not load the dashboard.");
-        }
-      }).finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
-      });
+    void adminRequest<Dashboard>(`dashboard?${params}`, { signal: controller.signal }).then((result) => { if (!controller.signal.aborted) { setData(result); setSession("signed-in"); setError(""); } }).catch((failure: unknown) => { if (controller.signal.aborted) return; if (failure instanceof AdminRequestError && failure.status === 401) { setData(null); setSession("signed-out"); } else setError(failure instanceof AdminRequestError ? failure.message : "Could not load the dashboard."); }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [signedOut, view, query, filter, page, venue, refresh]);
+  }, [session, view, query, filter, page, venue, refresh]);
+  useEffect(() => { if (session !== "signed-in") return; const timer = window.setInterval(() => setRefresh((value) => value + 1), 60_000); return () => window.clearInterval(timer); }, [session]);
 
-  async function signIn(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    setBusy(true);
-    setError("");
-    try {
-      await adminRequest("login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: form.get("email"), password: form.get("password") }),
-      });
-      setLoading(true);
-      setSession("checking");
-    } catch (failure) {
-      setError(failure instanceof AdminRequestError ? failure.message : "Could not sign in.");
-    } finally {
-      setBusy(false);
-    }
-  }
+  async function signIn(event: FormEvent<HTMLFormElement>) { event.preventDefault(); const form = new FormData(event.currentTarget); setBusy(true); setError(""); try { await adminRequest("login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: form.get("email"), password: form.get("password") }) }); setLoading(true); setSession("checking"); } catch (failure) { setError(failure instanceof AdminRequestError ? failure.message : "Could not sign in."); } finally { setBusy(false); } }
+  async function signOut() { setBusy(true); try { await adminRequest("logout", { method: "POST" }); setData(null); setSession("signed-out"); } catch { setError("Could not sign out. Please retry."); } finally { setBusy(false); } }
+  function navigate(next: Section, nextVenue: Venue | null = null) { setSection(next); if (next !== "overview") setView(next); setVenue(nextVenue); setSearch(""); setQuery(""); setFilter(""); setPage(1); setLoading(true); setRefresh((value) => value + 1); }
+  function reload(keepNotice = false) { setError(""); if (!keepNotice) setNotice(""); setLoading(true); setRefresh((value) => value + 1); }
+  async function runAction(fn: () => Promise<unknown>, message: string) { setBusy(true); setError(""); setNotice(""); try { await fn(); setNotice(message); setPending(null); reload(true); } catch (failure) { setError(failure instanceof AdminRequestError ? failure.message : "Action failed."); } finally { setBusy(false); } }
+  async function handleConfirm() { if (!pending) return; if (pending.kind === "toggle-user") { const enabled = !pending.user.enabled; await runAction(() => adminRequest(`users/${pending.user.id}/status`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled }) }), `${pending.user.name} ${enabled ? "enabled" : "disabled"}.`); } else if (pending.kind === "delete-user") await runAction(() => adminRequest(`users/${pending.user.id}`, { method: "DELETE" }), `Deleted user ${pending.user.email}.`); else if (pending.kind === "suspend-venue") { const status = pending.venue.subscription === "suspended" ? "active" : "suspended"; await runAction(() => adminRequest(`venues/${pending.venue.id}/subscription`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status }) }), `${pending.venue.name} marked ${status}.`); } else await runAction(() => adminRequest(`venues/${pending.venue.id}`, { method: "DELETE" }), `Deleted venue ${pending.venue.name}.`); }
 
-  async function signOut() {
-    setBusy(true);
-    setError("");
-    try {
-      await adminRequest("logout", { method: "POST" });
-      setData(null);
-      setSession("signed-out");
-    } catch {
-      setError("Could not sign out. Please retry.");
-    } finally {
-      setBusy(false);
-    }
-  }
+  const confirm = useMemo(() => { if (!pending) return null; if (pending.kind === "toggle-user") { const disable = pending.user.enabled; return { title: disable ? "Disable user account?" : "Enable user account?", description: disable ? `Disable ${pending.user.name}? Their active sessions will end immediately.` : `Allow ${pending.user.name} to sign in again?`, label: disable ? "Disable user" : "Enable user", tone: disable ? "danger" as const : "default" as const }; } if (pending.kind === "delete-user") return { title: "Permanently delete user?", description: `Delete ${pending.user.name} (${pending.user.email})? This cannot be undone.`, label: "Delete user", tone: "danger" as const }; if (pending.kind === "suspend-venue") { const suspend = pending.venue.subscription !== "suspended"; return { title: suspend ? "Suspend venue?" : "Activate venue?", description: suspend ? `Pause access and ordering writes for ${pending.venue.name}?` : `Restore access for ${pending.venue.name}?`, label: suspend ? "Suspend venue" : "Activate venue", tone: suspend ? "danger" as const : "default" as const }; } return { title: "Permanently delete venue?", description: `Delete ${pending.venue.name} and all of its data? This cannot be undone.`, label: "Delete venue", tone: "danger" as const }; }, [pending]);
+  if (session === "signed-out") return <Login busy={busy} error={error} onSubmit={signIn}/>;
+  const title = { overview: ["Platform overview", "Monitor growth, adoption and account health in real time."], users: ["User management", "View activity and manage every platform account."], venues: ["Venue management", "Manage customers, trials and subscription access."] }[section];
 
-  function loadDirectory(nextView: Directory, nextVenue: Venue | null = null) {
-    setView(nextView);
-    setVenue(nextVenue);
-    setSearch("");
-    setQuery("");
-    setFilter("");
-    setPage(1);
-    reload();
-  }
-
-  function reload(keepNotice = false) {
-    setError("");
-    if (!keepNotice) setNotice("");
-    setLoading(true);
-    setRefresh((current) => current + 1);
-  }
-
-  async function runAction(fn: () => Promise<void>, successMessage: string) {
-    setBusy(true);
-    setError("");
-    setNotice("");
-    try {
-      await fn();
-      setNotice(successMessage);
-      setPending(null);
-      reload(true);
-    } catch (failure) {
-      setError(failure instanceof AdminRequestError ? failure.message : "Action failed.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleConfirm() {
-    if (!pending) return;
-    if (pending.kind === "toggle-user") {
-      const nextEnabled = !pending.user.enabled;
-      await runAction(
-        () => adminRequest(`users/${pending.user.id}/status`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ enabled: nextEnabled }),
-        }),
-        `${pending.user.name} ${nextEnabled ? "enabled" : "disabled"}.`,
-      );
-      return;
-    }
-    if (pending.kind === "delete-user") {
-      await runAction(
-        () => adminRequest(`users/${pending.user.id}`, { method: "DELETE" }),
-        `Deleted user ${pending.user.email}.`,
-      );
-      return;
-    }
-    if (pending.kind === "suspend-venue") {
-      const nextStatus = pending.venue.subscription === "suspended" ? "active" : "suspended";
-      await runAction(
-        () => adminRequest(`venues/${pending.venue.id}/subscription`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ status: nextStatus }),
-        }),
-        `${pending.venue.name} marked ${nextStatus}.`,
-      );
-      return;
-    }
-    if (pending.kind === "delete-venue") {
-      await runAction(
-        () => adminRequest(`venues/${pending.venue.id}`, { method: "DELETE" }),
-        `Deleted venue ${pending.venue.name}.`,
-      );
-    }
-  }
-
-  const confirmCopy = (() => {
-    if (!pending) return null;
-    if (pending.kind === "toggle-user") {
-      const disabling = pending.user.enabled;
-      return {
-        title: disabling ? "Disable user account?" : "Enable user account?",
-        description: disabling
-          ? `Disable ${pending.user.name} (${pending.user.email})? Active sessions will be signed out immediately.`
-          : `Re-enable ${pending.user.name} (${pending.user.email}) so they can sign in again?`,
-        confirmLabel: disabling ? "Disable user" : "Enable user",
-        tone: (disabling ? "danger" : "default") as "danger" | "default",
-      };
-    }
-    if (pending.kind === "delete-user") {
-      return {
-        title: "Permanently delete user?",
-        description: `Delete ${pending.user.name} (${pending.user.email}) from ${pending.user.venueName}? This cannot be undone.`,
-        confirmLabel: "Delete user",
-        tone: "danger" as const,
-      };
-    }
-    if (pending.kind === "suspend-venue") {
-      const suspending = pending.venue.subscription !== "suspended";
-      return {
-        title: suspending ? "Suspend venue?" : "Activate venue?",
-        description: suspending
-          ? `Suspend ${pending.venue.name}? Their staff and guest ordering writes will pause while billing is enforced.`
-          : `Activate subscription for ${pending.venue.name}?`,
-        confirmLabel: suspending ? "Suspend venue" : "Activate venue",
-        tone: (suspending ? "danger" : "default") as "danger" | "default",
-      };
-    }
-    return {
-      title: "Permanently delete venue?",
-      description: `Delete ${pending.venue.name} and all of its menus, tables, orders, and user accounts? This cannot be undone.`,
-      confirmLabel: "Delete venue",
-      tone: "danger" as const,
-    };
-  })();
-
-  const totals = data?.totals;
-  const metrics = totals ? [
-    ["Client venues", totals.clients, "Excludes the demo venue"],
-    ["Active venues", totals.activeVenues, "Clients with an order in the last 7 days"],
-    ["Orders in 7 days", totals.recentOrders, "Across client venues"],
-    ["User accounts", totals.users, `${totals.enabledUsers.toLocaleString()} enabled · includes demo accounts`],
-    ["Recent users", totals.recentUsers, "Enabled accounts signed in within 7 days"],
-  ] as const : [];
-
-  if (session === "signed-out") return (
-    <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center px-5 py-10">
-      <BrandLink />
-      <h1 className="display mt-8 text-4xl">Platform admin</h1>
-      <form method="post" action="/api/admin/login" onSubmit={signIn} className="card mt-6 space-y-4 p-5">
-        <label className="block text-sm font-semibold">Email
-          <input required type="email" name="email" autoComplete="username" className="field mt-1" />
-        </label>
-        <label className="block text-sm font-semibold">Password
-          <input required type="password" name="password" autoComplete="current-password" className="field mt-1" />
-        </label>
-        {error && <p role="alert" className="text-sm text-[var(--chili-dark)]">{error}</p>}
-        <button disabled={busy} className="btn btn-ink w-full">{busy ? "Signing in…" : "Sign in"}</button>
-      </form>
-      <Link href="/login" className="mt-5 text-sm underline">Venue sign-in</Link>
+  return <div className="min-h-screen bg-[#f6f7fb] text-[#172033] lg:grid lg:grid-cols-[248px_minmax(0,1fr)]">
+    <aside className="border-b border-white/10 bg-[#111827] text-white lg:sticky lg:top-0 lg:flex lg:h-screen lg:flex-col lg:border-r"><div className="flex items-center justify-between px-5 py-4 lg:px-6 lg:py-6"><Link href="/" className="flex items-center gap-3"><BrandMark size={38}/><span><strong className="block leading-tight">OrderNFlow</strong><span className="text-xs text-slate-400">Platform console</span></span></Link><span className="rounded-full bg-emerald-400/10 px-2 py-1 text-[10px] font-bold uppercase tracking-widest text-emerald-300 lg:hidden">Live</span></div>
+      <nav className="flex gap-1 overflow-x-auto px-3 pb-4 lg:block lg:space-y-1 lg:px-4" aria-label="Admin navigation">{(["overview", "users", "venues"] as const).map((item) => <button key={item} onClick={() => navigate(item)} aria-current={section === item ? "page" : undefined} className={`flex shrink-0 items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-semibold transition lg:w-full ${section === item ? "bg-white text-slate-900" : "text-slate-400 hover:bg-white/5 hover:text-white"}`}><Icon name={item}/><span className="capitalize">{item}</span>{item === "users" && data && <span className={`ml-auto rounded-full px-2 py-0.5 text-[11px] ${section === item ? "bg-slate-100" : "bg-white/10"}`}>{data.totals.users}</span>}</button>)}</nav>
+      <div className="mt-auto hidden p-4 lg:block"><div className="rounded-2xl border border-white/10 bg-white/5 p-4"><div className="flex items-center gap-2 text-xs font-semibold text-emerald-300"><span className="h-2 w-2 animate-pulse rounded-full bg-emerald-400"/>All systems operational</div><p className="mt-2 text-xs text-slate-400">Auto-refreshes every minute.</p></div><button disabled={busy} onClick={() => void signOut()} className="mt-3 flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-semibold text-slate-400 hover:bg-white/5 hover:text-white"><Icon name="logout"/>Sign out</button></div>
+    </aside>
+    <main className="min-w-0"><header className="border-b border-slate-200 bg-white/90 px-4 py-5 backdrop-blur sm:px-8 lg:px-10"><div className="mx-auto flex max-w-[1500px] items-center justify-between gap-4"><div><h1 className="text-xl font-bold tracking-tight sm:text-2xl">{title[0]}</h1><p className="mt-1 hidden text-sm text-slate-500 sm:block">{title[1]}</p></div><div className="flex items-center gap-2">{data && <span className="hidden text-xs text-slate-400 xl:block">Updated {relativeTime(data.generatedAt)}</span>}<button onClick={() => reload()} disabled={loading} className="inline-flex h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-600"><Icon name="refresh"/><span className="hidden sm:inline">Refresh</span></button><button onClick={() => void signOut()} className="inline-flex h-10 items-center rounded-xl border border-slate-200 px-3 text-slate-500 lg:hidden" aria-label="Sign out"><Icon name="logout"/></button></div></div></header>
+      <div className="mx-auto max-w-[1500px] p-4 sm:p-8 lg:p-10">{error && <div role="alert" className="mb-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}{notice && <div role="status" className="mb-5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-700">{notice}</div>}{session === "checking" || !data ? <Skeleton/> : section === "overview" ? <Overview data={data} onUsers={() => navigate("users")} onVenues={() => navigate("venues")}/> : <DirectoryView data={data} view={view} venue={venue} search={search} filter={filter} page={page} loading={loading} busy={busy} setSearch={setSearch} setFilter={(value) => { setFilter(value); setPage(1); setLoading(true); }} onSearch={() => { setQuery(search.trim()); setPage(1); reload(); }} onClearVenue={() => navigate("users")} onVenueUsers={(item) => navigate("users", item)} onPage={(value) => { setPage(value); setLoading(true); }} onPending={setPending} onAction={runAction}/>}</div>
     </main>
-  );
-
-  return (
-    <main className="mx-auto min-h-screen max-w-7xl px-4 py-6 sm:px-8 sm:py-10">
-      <header className="flex flex-wrap items-center justify-between gap-4">
-        <BrandLink />
-        {session === "signed-in" && <button type="button" disabled={busy} onClick={signOut} className="btn btn-ghost">Sign out</button>}
-      </header>
-      <h1 className="display mt-8 text-4xl">Platform admin</h1>
-      {error && <p role="alert" className="mt-4 rounded-xl bg-[#f3d0c8] p-3 text-sm text-[var(--chili-dark)]">{error}</p>}
-      {notice && <p role="status" className="mt-4 rounded-xl bg-[#cfe3d6] p-3 text-sm font-medium text-[var(--sage)]">{notice}</p>}
-      {session === "checking" ? (
-        <div className="mt-5">
-          {loading ? <p role="status">Checking admin session…</p> : <button className="btn btn-ghost" onClick={() => reload()}>Retry</button>}
-        </div>
-      ) : (
-        <>
-          <dl className="mt-6 grid grid-cols-2 gap-3 lg:grid-cols-5">
-            {metrics.map(([label, value, detail]) => (
-              <div key={label} className="card p-4">
-                <dt className="text-sm font-semibold">{label}</dt>
-                <dd className="display my-1 text-3xl tabular-nums">{value.toLocaleString()}</dd>
-                <dd className="text-xs text-[var(--ink-soft)]">{detail}</dd>
-              </div>
-            ))}
-          </dl>
-          <section className="card mt-6 p-4 sm:p-6" aria-label="Platform directory">
-            <div className="flex flex-wrap justify-between gap-2">
-              <div role="group" aria-label="Directory view" className="flex gap-2">
-                {(["venues", "users"] as const).map((tab) => (
-                  <button key={tab} aria-pressed={view === tab} className={`btn ${view === tab ? "btn-ink" : "btn-ghost"}`}
-                    onClick={() => loadDirectory(tab)}>{tab === "venues" ? "Venues" : "Users"}</button>
-                ))}
-              </div>
-              <button type="button" onClick={() => reload()} className="btn btn-ghost">Refresh</button>
-            </div>
-            {venue && <p className="mt-4 text-sm">Users at <strong>{venue.name}</strong> · <button className="underline" onClick={() => loadDirectory("users")}>Show all venues</button></p>}
-            <form className="mt-4 flex flex-wrap items-end gap-2" onSubmit={(event) => {
-              event.preventDefault();
-              setQuery(search.trim());
-              setPage(1);
-              reload();
-            }}>
-              <label className="min-w-40 flex-1 text-sm font-medium">Search {view}
-                <input type="search" value={search} onChange={(event) => setSearch(event.target.value)}
-                  maxLength={120} placeholder={view === "venues" ? "Venue name or country" : "Name, email, role or venue"}
-                  className="field mt-1" />
-              </label>
-              <label className="text-sm font-medium">Status
-                <select value={filter} className="field mt-1" onChange={(event) => {
-                  setFilter(event.target.value);
-                  setPage(1);
-                  reload();
-                }}>
-                  <option value="">All</option>
-                  {view === "venues" ? <option value="active">Active in 7 days</option> : <>
-                    <option value="enabled">Enabled</option>
-                    <option value="disabled">Disabled</option>
-                  </>}
-                </select>
-              </label>
-              <button className="btn btn-ink min-h-11">Search</button>
-            </form>
-            {loading ? <p className="py-6 text-sm" role="status">Loading {view}…</p> : !data?.rows.length ? (
-              <p className="py-6 text-sm">No matching {view}.</p>
-            ) : (
-              <div className="mt-4 overflow-x-auto">
-                <table className="w-full min-w-[52rem] text-left text-sm">
-                  <thead><tr>{columns[view].map((column) => <th key={column} scope="col" className="p-3 text-[var(--ink-soft)]">{column}</th>)}</tr></thead>
-                  <tbody>{data.rows.map((row) => (
-                    <tr key={row.id} className="border-t border-[var(--rule)] align-top">
-                      {"email" in row ? <>
-                        <td className="p-3"><strong>{row.name}</strong><br /><span className="text-xs text-[var(--ink-soft)]">{row.email}</span></td>
-                        <td className="p-3">{row.venueName}{row.demo && " (Demo)"}</td>
-                        <td className="p-3 capitalize">{row.role}</td>
-                        <td className="p-3">
-                          <span className={`inline-block rounded-full px-2.5 py-0.5 text-xs font-semibold ${row.enabled ? "bg-[#cfe3d6] text-[var(--sage)]" : "bg-[#f3d0c8] text-[var(--chili-dark)]"}`}>
-                            {row.enabled ? "Enabled" : "Disabled"}
-                          </span>
-                        </td>
-                        <td className="p-3 text-xs text-[var(--ink-soft)]">{dateLabel(row.lastLoginAt, "No recorded sign-in")}</td>
-                        <td className="p-3">
-                          {row.demo ? (
-                            <span className="text-xs text-[var(--ink-soft)]">Protected</span>
-                          ) : (
-                            <div className="flex flex-wrap gap-1.5">
-                              <button
-                                type="button"
-                                disabled={busy}
-                                onClick={() => setPending({ kind: "toggle-user", user: row })}
-                                className="rounded-lg border border-[var(--rule)] px-2.5 py-1 text-xs font-semibold hover:bg-[var(--paper-2)]"
-                              >
-                                {row.enabled ? "Deactivate" : "Activate"}
-                              </button>
-                              <button
-                                type="button"
-                                disabled={busy}
-                                onClick={() => setPending({ kind: "delete-user", user: row })}
-                                className="rounded-lg border border-[#e4b3a8] px-2.5 py-1 text-xs font-semibold text-[var(--chili-dark)] hover:bg-[#f3d0c8]/50"
-                              >
-                                Delete
-                              </button>
-                            </div>
-                          )}
-                        </td>
-                      </> : <>
-                        <td className="p-3"><strong>{row.name}</strong>{row.demo && " (Demo)"}<br /><span className="text-xs text-[var(--ink-soft)]">{row.country}</span></td>
-                        <td className="p-3">{row.recentOrders ? "Active" : "No recent orders"}</td>
-                        <td className="p-3 tabular-nums">{row.recentOrders}</td>
-                        <td className="p-3"><button onClick={() => loadDirectory("users", row)} className="underline">{row.users} users<span className="sr-only"> at {row.name}</span></button></td>
-                        <td className="p-3">
-                          <span className={`inline-block rounded-full px-2.5 py-0.5 text-xs font-semibold capitalize ${
-                            row.subscription === "active" || row.subscription === "trialing"
-                              ? "bg-[#cfe3d6] text-[var(--sage)]"
-                              : "bg-[#f3d0c8] text-[var(--chili-dark)]"
-                          }`}>
-                            {row.subscription.replaceAll("_", " ")}
-                          </span>
-                          {row.trialEndsAt && row.subscription === "trialing" && (
-                            <span className="mt-1 block text-[11px] text-[var(--ink-soft)]">
-                              Ends {shortDate(row.trialEndsAt)}
-                            </span>
-                          )}
-                        </td>
-                        <td className="p-3 text-xs text-[var(--ink-soft)]">{dateLabel(row.lastOrderAt, "No orders")}</td>
-                        <td className="p-3">
-                          {row.demo ? (
-                            <span className="text-xs text-[var(--ink-soft)]">Protected</span>
-                          ) : (
-                            <div className="flex flex-wrap gap-1.5">
-                              <button
-                                type="button"
-                                disabled={busy}
-                                onClick={() => void runAction(
-                                  () => adminRequest(`venues/${row.id}/subscription`, {
-                                    method: "PATCH",
-                                    headers: { "Content-Type": "application/json" },
-                                    body: JSON.stringify({ extendDays: 45 }),
-                                  }),
-                                  `Extended trial by 45 days for ${row.name}.`,
-                                )}
-                                className="rounded-lg border border-[var(--rule)] px-2.5 py-1 text-xs font-semibold hover:bg-[var(--paper-2)]"
-                              >
-                                +45d trial
-                              </button>
-                              <button
-                                type="button"
-                                disabled={busy}
-                                onClick={() => setPending({ kind: "suspend-venue", venue: row })}
-                                className="rounded-lg border border-[var(--rule)] px-2.5 py-1 text-xs font-semibold hover:bg-[var(--paper-2)]"
-                              >
-                                {row.subscription === "suspended" ? "Activate" : "Suspend"}
-                              </button>
-                              <button
-                                type="button"
-                                disabled={busy}
-                                onClick={() => setPending({ kind: "delete-venue", venue: row })}
-                                className="rounded-lg border border-[#e4b3a8] px-2.5 py-1 text-xs font-semibold text-[var(--chili-dark)] hover:bg-[#f3d0c8]/50"
-                              >
-                                Delete
-                              </button>
-                            </div>
-                          )}
-                        </td>
-                      </>}
-                    </tr>
-                  ))}</tbody>
-                </table>
-              </div>
-            )}
-            <nav aria-label="Directory pagination" className="mt-4 flex items-center justify-end gap-2">
-              <button className="btn btn-ghost" disabled={loading || page <= 1} onClick={() => { setPage(page - 1); reload(); }}>Previous</button>
-              <span className="text-sm">Page {page}</span>
-              <button className="btn btn-ghost" disabled={loading || !data?.hasNext} onClick={() => { setPage(page + 1); reload(); }}>Next</button>
-            </nav>
-          </section>
-        </>
-      )}
-
-      <ConfirmDialog
-        open={Boolean(confirmCopy)}
-        title={confirmCopy?.title ?? ""}
-        description={confirmCopy?.description ?? ""}
-        confirmLabel={confirmCopy?.confirmLabel ?? "Confirm"}
-        tone={confirmCopy?.tone ?? "danger"}
-        busy={busy}
-        onConfirm={() => { void handleConfirm(); }}
-        onCancel={() => setPending(null)}
-      />
-    </main>
-  );
+    <ConfirmDialog open={Boolean(confirm)} title={confirm?.title ?? ""} description={confirm?.description ?? ""} confirmLabel={confirm?.label ?? "Confirm"} tone={confirm?.tone ?? "danger"} busy={busy} onConfirm={() => void handleConfirm()} onCancel={() => setPending(null)}/>
+  </div>;
 }
+
+function Login({ busy, error, onSubmit }: { busy: boolean; error: string; onSubmit: (event: FormEvent<HTMLFormElement>) => void }) {
+  return <main className="grid min-h-screen bg-[#0f172a] lg:grid-cols-2"><section className="relative hidden overflow-hidden p-12 text-white lg:flex lg:flex-col lg:justify-between"><div className="absolute inset-0 bg-[radial-gradient(circle_at_20%_20%,rgba(59,130,246,.25),transparent_35%),radial-gradient(circle_at_80%_80%,rgba(16,185,129,.18),transparent_35%)]"/><Link href="/" className="relative flex items-center gap-3"><BrandMark size={44}/><strong className="text-lg">OrderNFlow</strong></Link><div className="relative max-w-xl"><p className="mb-4 text-sm font-bold uppercase tracking-[.22em] text-blue-300">Platform operations</p><h1 className="text-5xl font-bold leading-tight tracking-tight">Every customer.<br/>One clear view.</h1><p className="mt-6 max-w-lg text-lg leading-8 text-slate-300">Monitor adoption, spot accounts that need attention, and manage the entire SaaS platform securely.</p></div><p className="relative text-sm text-slate-500">Restricted to authorised platform administrators.</p></section><section className="flex items-center justify-center bg-[#f8fafc] px-5 py-12"><div className="w-full max-w-md"><div className="mb-10 flex items-center gap-3 lg:hidden"><BrandMark size={42}/><strong className="text-lg">OrderNFlow</strong></div><p className="text-sm font-bold text-blue-600">ADMIN CONSOLE</p><h2 className="mt-2 text-3xl font-bold tracking-tight text-slate-900">Welcome back</h2><p className="mt-2 text-slate-500">Sign in to manage the OrderNFlow platform.</p><form method="post" action="/api/admin/login" onSubmit={onSubmit} className="mt-8 space-y-5"><label className="block text-sm font-semibold text-slate-700">Email address<input required type="email" name="email" autoComplete="username" placeholder="admin@company.com" className="mt-2 w-full rounded-xl border border-slate-300 bg-white px-4 py-3 outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10"/></label><label className="block text-sm font-semibold text-slate-700">Password<input required type="password" name="password" autoComplete="current-password" placeholder="Enter your password" className="mt-2 w-full rounded-xl border border-slate-300 bg-white px-4 py-3 outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10"/></label>{error && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{error}</p>}<button disabled={busy} className="flex w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-3 font-bold text-white shadow-lg shadow-blue-600/20 hover:bg-blue-700 disabled:opacity-60">{busy ? "Signing in…" : <>Sign in securely <Icon name="arrow"/></>}</button></form><Link href="/login" className="mt-6 inline-block text-sm font-semibold text-slate-500 hover:text-blue-600">Go to venue sign-in</Link></div></section></main>;
+}
+
+function Skeleton() { return <div role="status" className="animate-pulse"><div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">{[1,2,3,4].map((item) => <div key={item} className="h-36 rounded-2xl bg-slate-200"/>)}</div><div className="mt-6 grid gap-6 xl:grid-cols-[1.6fr_1fr]"><div className="h-80 rounded-2xl bg-slate-200"/><div className="h-80 rounded-2xl bg-slate-200"/></div></div>; }
+
+function Overview({ data, onUsers, onVenues }: { data: Dashboard; onUsers: () => void; onVenues: () => void }) {
+  const t = data.totals; const delta = t.ordersYesterday ? Math.round((t.ordersToday - t.ordersYesterday) / t.ordersYesterday * 100) : t.ordersToday ? 100 : 0; const max = Math.max(1, ...data.trend.flatMap((point) => [point.orders, point.userSignIns]));
+  const metrics = [{ label: "Live users", value: t.liveUsers, detail: "Active in last 15 minutes", icon: "bolt", color: "bg-emerald-500", action: onUsers }, { label: "Today's users", value: t.todayUsers, detail: `${pct(t.todayUsers, t.enabledUsers)}% of enabled accounts`, icon: "users", color: "bg-blue-500", action: onUsers }, { label: "New users today", value: t.newUsersToday, detail: `${t.users} total accounts`, icon: "userPlus", color: "bg-violet-500", action: onUsers }, { label: "Orders today", value: t.ordersToday, detail: `${delta >= 0 ? "+" : ""}${delta}% vs yesterday`, icon: "order", color: "bg-orange-500", action: onVenues }];
+  const benchmarks = [{ label: "Venue activation", value: pct(t.activeVenues, t.clients), note: `${t.activeVenues} of ${t.clients} ordered in 7d`, color: "bg-blue-500" }, { label: "Weekly user engagement", value: pct(t.recentUsers, t.enabledUsers), note: `${t.recentUsers} active of ${t.enabledUsers} enabled`, color: "bg-emerald-500" }, { label: "Paid conversion", value: pct(t.paidVenues, t.paidVenues + t.trials), note: `${t.paidVenues} paid · ${t.trials} on trial`, color: "bg-violet-500" }];
+  return <><section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">{metrics.map((item) => <button key={item.label} onClick={item.action} className="group rounded-2xl border border-slate-200 bg-white p-5 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-md"><div className="flex items-start justify-between"><span className={`grid h-11 w-11 place-items-center rounded-xl text-white ${item.color}`}><Icon name={item.icon}/></span><Icon name="chevron" size={16}/></div><p className="mt-5 text-sm font-semibold text-slate-500">{item.label}</p><p className="mt-1 text-3xl font-bold tracking-tight text-slate-900 tabular-nums">{item.value.toLocaleString()}</p><p className="mt-2 text-xs text-slate-500">{item.detail}</p></button>)}</section>
+    <div className="mt-6 grid gap-6 xl:grid-cols-[minmax(0,1.65fr)_minmax(320px,.85fr)]"><section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6"><div className="flex items-start justify-between"><div><h2 className="font-bold">Platform activity</h2><p className="mt-1 text-sm text-slate-500">Orders and unique user sign-ins over 7 days</p></div><div className="flex gap-3 text-xs font-semibold text-slate-500"><span className="flex items-center gap-1"><i className="h-2.5 w-2.5 rounded-full bg-blue-500"/>Orders</span><span className="flex items-center gap-1"><i className="h-2.5 w-2.5 rounded-full bg-emerald-400"/>Users</span></div></div><div className="mt-7 flex h-52 items-end gap-3 border-b border-slate-200 sm:gap-5">{data.trend.map((point) => <div key={point.date} className="flex h-full flex-1 items-end justify-center gap-1"><div title={`${point.orders} orders`} className="w-2/5 rounded-t bg-blue-500" style={{ height: `${Math.max(point.orders ? 6 : 1, point.orders / max * 100)}%` }}/><div title={`${point.userSignIns} users`} className="w-2/5 rounded-t bg-emerald-400" style={{ height: `${Math.max(point.userSignIns ? 6 : 1, point.userSignIns / max * 100)}%` }}/></div>)}</div><div className="mt-2 flex gap-3 sm:gap-5">{data.trend.map((point) => <span key={point.date} className="flex-1 text-center text-[10px] text-slate-400 sm:text-xs">{new Date(`${point.date}T12:00:00`).toLocaleDateString(undefined, { weekday: "short" })}</span>)}</div></section>
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6"><div className="flex items-center justify-between"><div><h2 className="font-bold">Recent activity</h2><p className="mt-1 text-sm text-slate-500">Latest across the platform</p></div><span className="grid h-9 w-9 place-items-center rounded-lg bg-slate-100 text-slate-500"><Icon name="activity"/></span></div><div className="mt-5 divide-y divide-slate-100">{data.activity.slice(0,6).map((event, index) => <div key={`${event.type}-${index}`} className="flex gap-3 py-3 first:pt-0"><span className={`mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full ${event.type === "signin" ? "bg-emerald-50 text-emerald-600" : event.type === "venue" ? "bg-violet-50 text-violet-600" : "bg-blue-50 text-blue-600"}`}><Icon name={event.type === "signin" ? "users" : event.type === "venue" ? "venues" : "order"} size={15}/></span><div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold">{event.title}</p><p className="truncate text-xs text-slate-500">{event.detail}</p></div><time className="shrink-0 text-[11px] text-slate-400">{relativeTime(event.occurredAt)}</time></div>)}</div></section></div>
+    <div className="mt-6 grid gap-6 xl:grid-cols-[1.2fr_.8fr]"><section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6"><div className="flex justify-between"><div><h2 className="font-bold">SaaS benchmarks</h2><p className="mt-1 text-sm text-slate-500">Core adoption and conversion signals</p></div><span className="h-fit rounded-full bg-blue-50 px-3 py-1 text-xs font-bold text-blue-700">Last 7 days</span></div><div className="mt-6 space-y-6">{benchmarks.map((item) => <div key={item.label}><div className="mb-2 flex items-end justify-between"><div><p className="text-sm font-semibold text-slate-700">{item.label}</p><p className="text-xs text-slate-400">{item.note}</p></div><strong className="text-xl">{item.value}%</strong></div><div className="h-2 overflow-hidden rounded-full bg-slate-100"><div className={`h-full rounded-full ${item.color}`} style={{ width: `${Math.min(item.value, 100)}%` }}/></div></div>)}</div></section><section className="rounded-2xl bg-[#172033] p-5 text-white sm:p-6"><div className="flex justify-between"><div><p className="text-sm font-semibold text-slate-400">Customer health</p><h2 className="mt-1 text-xl font-bold">Subscription mix</h2></div><span className="grid h-10 w-10 place-items-center rounded-xl bg-white/10"><Icon name="venues"/></span></div><div className="mt-7 grid grid-cols-3 gap-3"><div><strong className="text-3xl">{t.paidVenues}</strong><p className="text-xs text-slate-400">Paid</p></div><div><strong className="text-3xl">{t.trials}</strong><p className="text-xs text-slate-400">Trials</p></div><div><strong className="text-3xl text-amber-300">{t.atRiskVenues}</strong><p className="text-xs text-slate-400">At risk</p></div></div><button onClick={onVenues} className="mt-8 flex w-full justify-between rounded-xl bg-white/10 px-4 py-3 text-sm font-semibold">Manage subscriptions <Icon name="arrow"/></button></section></div>
+  </>;
+}
+
+type DirectoryProps = { data: Dashboard; view: Directory; venue: Venue | null; search: string; filter: string; page: number; loading: boolean; busy: boolean; setSearch: (v: string) => void; setFilter: (v: string) => void; onSearch: () => void; onClearVenue: () => void; onVenueUsers: (v: Venue) => void; onPage: (v: number) => void; onPending: (v: Pending) => void; onAction: (fn: () => Promise<unknown>, message: string) => Promise<void> };
+function DirectoryView(p: DirectoryProps) { const filters = p.view === "users" ? [["","All accounts"],["online","Online now"],["new_today","New today"],["enabled","Enabled"],["disabled","Disabled"]] : [["","All venues"],["active","Active in 7 days"],["trialing","On trial"]]; return <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"><div className="border-b border-slate-100 p-5 sm:p-6"><div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center"><div><h2 className="font-bold">{p.venue ? `Users at ${p.venue.name}` : p.view === "users" ? "All users" : "All venues"}</h2><p className="mt-1 text-sm text-slate-500">{p.view === "users" ? `${p.data.totals.users} accounts across the platform` : `${p.data.totals.clients} customer venues`}</p></div><form onSubmit={(e) => { e.preventDefault(); p.onSearch(); }} className="flex flex-col gap-2 sm:flex-row"><label className="relative sm:w-72"><span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"><Icon name="search" size={17}/></span><input type="search" value={p.search} onChange={(e) => p.setSearch(e.target.value)} placeholder={`Search ${p.view}`} className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 pl-10 pr-3 text-sm outline-none focus:border-blue-500"/></label><select value={p.filter} onChange={(e) => p.setFilter(e.target.value)} className="h-10 rounded-xl border border-slate-200 px-3 text-sm">{filters.map(([value,label]) => <option key={value} value={value}>{label}</option>)}</select><button className="h-10 rounded-xl bg-slate-900 px-4 text-sm font-semibold text-white">Search</button></form></div>{p.venue && <button onClick={p.onClearVenue} className="mt-4 text-sm font-semibold text-blue-600">Clear venue filter</button>}</div><div className="relative overflow-x-auto">{p.loading && <div className="absolute inset-x-0 top-0 h-0.5 animate-pulse bg-blue-500"/>}{!p.data.rows.length ? <div className="grid min-h-64 place-items-center text-slate-500">No matching {p.view}.</div> : p.view === "users" ? <UsersTable rows={p.data.rows as User[]} busy={p.busy} onPending={p.onPending}/> : <VenuesTable rows={p.data.rows as Venue[]} busy={p.busy} onPending={p.onPending} onUsers={p.onVenueUsers} onAction={p.onAction}/>}</div><div className="flex justify-between border-t border-slate-100 px-5 py-4"><p className="text-sm text-slate-500">Page <strong>{p.page}</strong></p><div className="flex gap-2"><button disabled={p.loading || p.page <= 1} onClick={() => p.onPage(p.page - 1)} className="rounded-lg border px-3 py-2 text-sm font-semibold disabled:opacity-40">Previous</button><button disabled={p.loading || !p.data.hasNext} onClick={() => p.onPage(p.page + 1)} className="rounded-lg border px-3 py-2 text-sm font-semibold disabled:opacity-40">Next</button></div></div></section>; }
+
+function UsersTable({ rows, busy, onPending }: { rows: User[]; busy: boolean; onPending: (v: Pending) => void }) { return <table className="w-full min-w-[850px] text-left"><thead className="bg-slate-50 text-xs uppercase text-slate-500"><tr><th className="px-6 py-3">User</th><th className="px-4 py-3">Venue</th><th className="px-4 py-3">Role</th><th className="px-4 py-3">Status</th><th className="px-4 py-3">Last active</th><th className="px-6 py-3 text-right">Actions</th></tr></thead><tbody className="divide-y divide-slate-100">{rows.map((u) => <tr key={u.id} className="text-sm hover:bg-slate-50"><td className="px-6 py-4"><div className="flex items-center gap-3"><span className="grid h-9 w-9 place-items-center rounded-full bg-blue-50 text-xs font-bold text-blue-700">{initials(u.name)}</span><div><p className="font-semibold">{u.name}</p><p className="text-xs text-slate-400">{u.email}</p></div></div></td><td className="px-4 py-4 text-slate-600">{u.venueName}</td><td className="px-4 py-4 capitalize">{u.role}</td><td className="px-4 py-4">{u.online ? <Pill tone="green"><i className="h-1.5 w-1.5 rounded-full bg-emerald-500"/>Online</Pill> : u.enabled ? <Pill tone="blue">Enabled</Pill> : <Pill tone="red">Disabled</Pill>}</td><td className="px-4 py-4"><p>{u.lastLoginAt ? relativeTime(u.lastLoginAt) : "Never"}</p><p className="text-xs text-slate-400">Joined {shortDate(u.createdAt)}</p></td><td className="px-6 py-4 text-right">{u.demo ? <span className="text-xs text-slate-400">Protected</span> : <div className="flex justify-end gap-2"><button disabled={busy} onClick={() => onPending({ kind: "toggle-user", user: u })} className="rounded-lg border px-2.5 py-1.5 text-xs font-semibold">{u.enabled ? "Disable" : "Enable"}</button><button disabled={busy} onClick={() => onPending({ kind: "delete-user", user: u })} className="rounded-lg border border-red-200 px-2.5 py-1.5 text-xs font-semibold text-red-600">Delete</button></div>}</td></tr>)}</tbody></table>; }
+function VenuesTable({ rows, busy, onPending, onUsers, onAction }: { rows: Venue[]; busy: boolean; onPending: (v: Pending) => void; onUsers: (v: Venue) => void; onAction: DirectoryProps["onAction"] }) { return <table className="w-full min-w-[950px] text-left"><thead className="bg-slate-50 text-xs uppercase text-slate-500"><tr><th className="px-6 py-3">Venue</th><th className="px-4 py-3">Activity</th><th className="px-4 py-3">Users</th><th className="px-4 py-3">Subscription</th><th className="px-4 py-3">Last order</th><th className="px-6 py-3 text-right">Actions</th></tr></thead><tbody className="divide-y divide-slate-100">{rows.map((v) => { const healthy = v.subscription === "active" || v.subscription === "trialing"; return <tr key={v.id} className="text-sm hover:bg-slate-50"><td className="px-6 py-4"><p className="font-semibold">{v.name}{v.demo && " (Demo)"}</p><p className="text-xs text-slate-400">{v.country} · Joined {shortDate(v.createdAt)}</p></td><td className="px-4 py-4">{v.recentOrders ? <Pill tone="green">{v.recentOrders} orders / 7d</Pill> : <Pill>No recent orders</Pill>}</td><td className="px-4 py-4"><button onClick={() => onUsers(v)} className="font-semibold text-blue-600">{v.users} users</button></td><td className="px-4 py-4"><Pill tone={healthy ? v.subscription === "trialing" ? "amber" : "green" : "red"}><span className="capitalize">{v.subscription}</span></Pill>{v.subscription === "trialing" && <p className="mt-1 text-xs text-slate-400">Ends {shortDate(v.trialEndsAt)}</p>}</td><td className="px-4 py-4 text-slate-500">{v.lastOrderAt ? relativeTime(v.lastOrderAt) : "No orders"}</td><td className="px-6 py-4 text-right">{v.demo ? <span className="text-xs text-slate-400">Protected</span> : <div className="flex justify-end gap-2"><button disabled={busy} onClick={() => void onAction(() => adminRequest(`venues/${v.id}/subscription`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ extendDays: 45 }) }), `Extended trial for ${v.name}.`)} className="rounded-lg border px-2.5 py-1.5 text-xs font-semibold">+45d</button><button disabled={busy} onClick={() => onPending({ kind: "suspend-venue", venue: v })} className="rounded-lg border px-2.5 py-1.5 text-xs font-semibold">{v.subscription === "suspended" ? "Activate" : "Suspend"}</button><button disabled={busy} onClick={() => onPending({ kind: "delete-venue", venue: v })} className="rounded-lg border border-red-200 px-2.5 py-1.5 text-xs font-semibold text-red-600">Delete</button></div>}</td></tr>; })}</tbody></table>; }

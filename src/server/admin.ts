@@ -126,7 +126,10 @@ async function dashboard(params: URLSearchParams) {
   const search = (params.get('q') ?? '').trim().toLowerCase().slice(0, 120);
   const status = params.get('status');
   const accountStatus = status === 'enabled' ? true : status === 'disabled' ? false : null;
+  const onlyOnlineUsers = status === 'online';
+  const onlyNewUsers = status === 'new_today';
   const onlyActiveVenues = status === 'active';
+  const onlyTrialVenues = status === 'trialing';
   const venueId = params.get('venue') || '';
   const requestedPage = Number(params.get('page') ?? 1);
   const page = Number.isSafeInteger(requestedPage) && requestedPage > 0
@@ -143,6 +146,22 @@ async function dashboard(params: URLSearchParams) {
       (select count(*)::int from users) as "users",
       (select count(*)::int from users where is_active) as "enabledUsers",
       (select count(*)::int from users where is_active and last_login_at >= now() - interval '7 days') as "recentUsers",
+      (select count(*)::int from users where is_active and last_login_at >= now() - interval '15 minutes') as "liveUsers",
+      (select count(*)::int from users where is_active and last_login_at >= date_trunc('day', now())) as "todayUsers",
+      (select count(*)::int from users where created_at >= date_trunc('day', now())) as "newUsersToday",
+      (select count(*)::int from restaurants where slug is distinct from 'harbour-and-rye'
+       and created_at >= date_trunc('day', now())) as "newVenuesToday",
+      (select count(*)::int from subscriptions where status = 'trialing' and trial_ends_at > now()) as "trials",
+      (select count(*)::int from subscriptions where status = 'active') as "paidVenues",
+      (select count(*)::int from subscriptions where status = 'suspended'
+       or (status = 'trialing' and trial_ends_at <= now())) as "atRiskVenues",
+      (select count(*)::int from orders o join restaurants r on r.id = o.restaurant_id
+       where r.slug is distinct from 'harbour-and-rye'
+         and o.created_at >= date_trunc('day', now())) as "ordersToday",
+      (select count(*)::int from orders o join restaurants r on r.id = o.restaurant_id
+       where r.slug is distinct from 'harbour-and-rye'
+         and o.created_at >= date_trunc('day', now()) - interval '1 day'
+         and o.created_at < date_trunc('day', now())) as "ordersYesterday",
       (select count(*)::int from orders o join restaurants r on r.id = o.restaurant_id
        where r.slug is distinct from 'harbour-and-rye'
          and o.created_at >= now() - interval '7 days') as "recentOrders"
@@ -150,16 +169,19 @@ async function dashboard(params: URLSearchParams) {
 
   const directory = view === 'users'
     ? db.many(`
-        select u.id, u.full_name as "name", u.email, u.role, u.is_active as "enabled",
+        select u.id, u.full_name as "name", u.email, u.role, u.is_active as "enabled", u.created_at as "createdAt",
                u.last_login_at as "lastLoginAt", r.name as "venueName",
+               (u.is_active and u.last_login_at >= now() - interval '15 minutes') as "online",
                coalesce(r.slug = 'harbour-and-rye', false) as demo
         from users u join restaurants r on r.id = u.restaurant_id
         where strpos(lower(concat_ws(' ', u.full_name, u.email, u.role, r.name)), $1) > 0
           and ($2::boolean is null or u.is_active = $2)
           and ($3 = '' or r.id::text = $3)
+          and (not $4::boolean or (u.is_active and u.last_login_at >= now() - interval '15 minutes'))
+          and (not $5::boolean or u.created_at >= date_trunc('day', now()))
         order by u.created_at desc, u.id
-        limit $4 offset $5
-      `, [search, accountStatus, venueId, PAGE_SIZE + 1, offset])
+        limit $6 offset $7
+      `, [search, accountStatus, venueId, onlyOnlineUsers, onlyNewUsers, PAGE_SIZE + 1, offset])
     : db.many(`
         select r.id, r.name, r.country_code as "country", r.created_at as "createdAt",
                coalesce(r.slug = 'harbour-and-rye', false) as demo,
@@ -181,12 +203,61 @@ async function dashboard(params: URLSearchParams) {
         ) activity
         where strpos(lower(concat_ws(' ', r.name, r.slug, r.country_code)), $1) > 0
           and (not $2::boolean or activity.recent > 0)
+          and (not $3::boolean or (s.status = 'trialing' and s.trial_ends_at > now()))
         order by demo, r.created_at desc, r.id
-        limit $3 offset $4
-      `, [search, onlyActiveVenues, PAGE_SIZE + 1, offset]);
+        limit $4 offset $5
+      `, [search, onlyActiveVenues, onlyTrialVenues, PAGE_SIZE + 1, offset]);
 
-  const [totals, rows] = await Promise.all([summary, directory]);
-  return { totals, rows: rows.slice(0, PAGE_SIZE), page, hasNext: rows.length > PAGE_SIZE };
+  const trend = db.many(`
+    with days as (
+      select generate_series(
+        (current_date - interval '6 days')::date,
+        current_date,
+        interval '1 day'
+      )::date as day
+    )
+    select to_char(days.day, 'YYYY-MM-DD') as "date",
+           count(distinct o.id) filter (where r.id is not null)::int as orders,
+           count(distinct u.id)::int as "userSignIns"
+    from days
+    left join orders o on o.created_at >= days.day and o.created_at < days.day + interval '1 day'
+    left join restaurants r on r.id = o.restaurant_id and r.slug is distinct from 'harbour-and-rye'
+    left join users u on u.last_login_at >= days.day and u.last_login_at < days.day + interval '1 day'
+    group by days.day
+    order by days.day
+  `);
+
+  const activity = db.many(`
+    select * from (
+      select 'order' as type, r.name as title,
+             concat('Order #', o.order_number, ' · ', initcap(replace(o.status, '_', ' '))) as detail,
+             o.created_at as "occurredAt"
+      from orders o join restaurants r on r.id = o.restaurant_id
+      where r.slug is distinct from 'harbour-and-rye'
+      union all
+      select 'signin' as type, u.full_name as title,
+             concat('Signed in · ', r.name) as detail, u.last_login_at as "occurredAt"
+      from users u join restaurants r on r.id = u.restaurant_id
+      where u.last_login_at is not null
+      union all
+      select 'venue' as type, r.name as title,
+             concat('New venue · ', r.country_code) as detail, r.created_at as "occurredAt"
+      from restaurants r where r.slug is distinct from 'harbour-and-rye'
+    ) events
+    order by "occurredAt" desc
+    limit 10
+  `);
+
+  const [totals, rows, trendRows, activityRows] = await Promise.all([summary, directory, trend, activity]);
+  return {
+    totals,
+    trend: trendRows,
+    activity: activityRows,
+    rows: rows.slice(0, PAGE_SIZE),
+    page,
+    hasNext: rows.length > PAGE_SIZE,
+    generatedAt: new Date().toISOString(),
+  };
 }
 
 async function setUserEnabled(userId: string, enabled: boolean) {
