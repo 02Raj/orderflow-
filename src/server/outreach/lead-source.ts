@@ -82,7 +82,10 @@ export async function searchBusinesses(search: LeadSearch, fetcher: typeof fetch
   const region = search.region?.trim().toLowerCase() || null;
   if (region && !/^[a-z]{2}$/.test(region)) throw new BadRequestException('Region is a two-letter country code, e.g. gb, us, ae, in.');
   const limit = Math.min(Math.max(Math.trunc(search.limit ?? 20), 1), 50);
-  const host = process.env.RAPIDAPI_LOCAL_BUSINESS_HOST?.trim() || DEFAULT_HOST;
+  // A host name in production; a full base URL (e.g. a local mock) in tests.
+  const configured = process.env.RAPIDAPI_LOCAL_BUSINESS_HOST?.trim() || DEFAULT_HOST;
+  const baseUrl = /^https?:\/\//i.test(configured) ? configured.replace(/\/+$/, '') : `https://${configured}`;
+  const host = new URL(baseUrl).host;
 
   const params = new URLSearchParams({
     query,
@@ -92,7 +95,7 @@ export async function searchBusinesses(search: LeadSearch, fetcher: typeof fetch
   });
   if (region) params.set('region', region);
 
-  const response = await fetcher(`https://${host}/search?${params}`, {
+  const response = await fetcher(`${baseUrl}/search?${params}`, {
     headers: { 'x-rapidapi-key': key, 'x-rapidapi-host': host },
     signal: AbortSignal.timeout(120_000),
     cache: 'no-store',

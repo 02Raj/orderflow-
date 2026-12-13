@@ -34,7 +34,13 @@ export default defineConfig({
       },
     },
   ],
-  webServer: {
+  webServer: [{
+    // Fake RapidAPI + LLM for the admin outreach flow (e2e/admin-outreach.spec.ts).
+    command: 'node e2e/mock-providers.mjs 43125',
+    url: 'http://127.0.0.1:43125/health',
+    reuseExistingServer: false,
+    timeout: 30_000,
+  }, {
     command: 'node node_modules/next/dist/bin/next dev --webpack -p 43124 -H 127.0.0.1',
     url: 'http://127.0.0.1:43124/api/health',
     reuseExistingServer: false,
@@ -49,6 +55,14 @@ export default defineConfig({
       TRIAL_DAYS: '45',
       APP_PUBLIC_URL: 'http://127.0.0.1:43124',
       NEXT_PUBLIC_PAYMENTS_ENABLED: 'false',
+      PLATFORM_ADMIN_EMAIL: 'admin@e2e.test',
+      PLATFORM_ADMIN_PASSWORD: 'e2e-admin-password-123',
+      PLATFORM_ADMIN_SESSION_SECRET: 'e2e-platform-admin-session-secret-0123456789',
+      RAPIDAPI_KEY: 'e2e-rapidapi-key',
+      RAPIDAPI_LOCAL_BUSINESS_HOST: 'http://127.0.0.1:43125',
+      LLM_API_KEY: 'e2e-llm-key',
+      LLM_MODEL: 'e2e/mock-model',
+      LLM_BASE_URL: 'http://127.0.0.1:43125/v1',
     },
-  },
+  }],
 });

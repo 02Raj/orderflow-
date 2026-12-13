@@ -121,7 +121,7 @@ The dark **90-day bet** panel tracks the continue, pivot and stop test from STRA
 | Pipeline rules and DB access | [src/server/outreach/outreach.service.ts](../src/server/outreach/outreach.service.ts) |
 | HTTP routes (all behind the admin session) | [src/server/outreach/routes.ts](../src/server/outreach/routes.ts), dispatched from [admin.ts](../src/server/admin.ts) |
 | Tables `outreach_leads`, `outreach_messages`, `outreach_suppressions`, `outreach_settings` | end of [schema.sql](../src/server/database/schema.sql) |
-| Tests | [test/outreach.test.ts](../test/outreach.test.ts) |
+| Tests | Unit: [test/outreach.test.ts](../test/outreach.test.ts). Browser e2e: [e2e/admin-outreach.spec.ts](../e2e/admin-outreach.spec.ts), run against the fake RapidAPI + LLM in [e2e/mock-providers.mjs](../e2e/mock-providers.mjs), so it costs no API credits |
 
 API (prefix `/api/admin/outreach`, platform-admin cookie required):
 
