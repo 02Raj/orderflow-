@@ -968,6 +968,30 @@ describe('dodo payments webhook', () => {
 
     const canceled = await billing.status(owner.restaurantId);
     assert.equal(canceled.status, 'canceled');
+
+    // Out-of-order delivery: a retried, older renewal must not undo a newer cancellation.
+    const deliver = async (id: string, payload: object) => {
+      const body = JSON.stringify(payload);
+      return billing.handleDodoEvent(body, { id, timestamp: ts, signature: sign(id, ts, body) });
+    };
+    await deliver('msg_cancel_t2', {
+      type: 'subscription.cancelled',
+      timestamp: '2026-03-02T00:00:00Z',
+      data: { subscription_id: 'sub_dodo_123' },
+    });
+    await deliver('msg_renew_t1', {
+      type: 'subscription.renewed',
+      timestamp: '2026-03-01T00:00:00Z',
+      data: { subscription_id: 'sub_dodo_123' },
+    });
+    assert.equal((await billing.status(owner.restaurantId)).status, 'canceled');
+
+    await deliver('msg_active_t3', {
+      type: 'subscription.active',
+      timestamp: '2026-03-03T00:00:00Z',
+      data: { subscription_id: 'sub_dodo_123' },
+    });
+    assert.equal((await billing.status(owner.restaurantId)).status, 'active');
     delete process.env.DODO_PAYMENTS_WEBHOOK_KEY;
   });
 

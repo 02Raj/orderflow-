@@ -9,6 +9,19 @@ import { BadRequestException, HttpError } from '../errors';
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DODO_TEST_API = 'https://test.dodopayments.com';
 const DODO_LIVE_API = 'https://live.dodopayments.com';
+/** Events that change subscription state; only these take part in out-of-order protection. */
+const DODO_LIFECYCLE_EVENTS = new Set([
+  'subscription.active',
+  'subscription.renewed',
+  'subscription.unpaused',
+  'subscription.plan_changed',
+  'subscription.past_due',
+  'subscription.on_hold',
+  'subscription.paused',
+  'subscription.failed',
+  'subscription.cancelled',
+  'subscription.expired',
+]);
 
 export interface SubscriptionView {
   status: SubscriptionStatus;
@@ -376,9 +389,9 @@ export class BillingService {
     });
     if (!matched) throw new BadRequestException('Invalid Dodo webhook signature');
 
-    let event: { type?: string; data?: DodoEventData };
+    let event: { type?: string; timestamp?: string; data?: DodoEventData };
     try {
-      event = JSON.parse(rawBody) as { type?: string; data?: DodoEventData };
+      event = JSON.parse(rawBody) as { type?: string; timestamp?: string; data?: DodoEventData };
     } catch {
       throw new BadRequestException('Invalid Dodo webhook payload');
     }
@@ -399,7 +412,10 @@ export class BillingService {
     try {
       const restaurantId =
         data.metadata?.restaurant_id ?? (await this.restaurantIdBySubscription(subscriptionId));
-      if (restaurantId) {
+      const fresh = restaurantId && DODO_LIFECYCLE_EVENTS.has(event.type)
+        ? await this.claimEventOrder(restaurantId, event.timestamp)
+        : true;
+      if (restaurantId && fresh) {
         switch (event.type) {
           case 'subscription.active':
           case 'subscription.renewed':
@@ -459,6 +475,27 @@ export class BillingService {
     }
 
     return { received: true };
+  }
+
+  /**
+   * Records the event's creation time on the subscription, but only when it is not older than
+   * the last applied lifecycle event. Returns false for a stale (out-of-order) event, e.g. a
+   * retried `subscription.renewed` arriving after `subscription.cancelled`.
+   * The conditional update is a single statement, so concurrent deliveries cannot both win.
+   */
+  private async claimEventOrder(restaurantId: string, timestamp?: string): Promise<boolean> {
+    const eventAt = timestamp ? new Date(timestamp) : null;
+    if (!eventAt || Number.isNaN(eventAt.getTime())) return true; // no ordering info: apply as before
+    const row = await this.db.one<{ restaurant_id: string }>(
+      `update subscriptions set provider_event_at = $2
+       where restaurant_id = $1 and (provider_event_at is null or provider_event_at <= $2)
+       returning restaurant_id`,
+      [restaurantId, eventAt.toISOString()],
+    );
+    if (!row) {
+      console.warn('Ignoring out-of-order Dodo webhook', { restaurantId, eventAt: eventAt.toISOString() });
+    }
+    return Boolean(row);
   }
 
   private async restaurantIdBySubscription(subscriptionId?: string): Promise<string | null> {

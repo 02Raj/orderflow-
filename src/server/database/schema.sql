@@ -64,6 +64,10 @@ create table if not exists subscriptions (
 alter table subscriptions add column if not exists billing_interval text not null default 'monthly'
   check (billing_interval in ('monthly', 'yearly'));
 
+-- Creation time of the newest provider lifecycle event applied to this row. Webhooks can
+-- arrive out of order (retries), so an older event must never overwrite a newer state.
+alter table subscriptions add column if not exists provider_event_at timestamptz;
+
 -- Provider webhook delivery IDs are unique. Keeping a receipt prevents retries or
 -- concurrent deliveries from applying the same lifecycle transition twice.
 create table if not exists billing_webhook_events (
