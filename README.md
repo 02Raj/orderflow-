@@ -83,7 +83,7 @@ Verify the `ordernflow.com` domain with Resend and set `RESEND_API_KEY` to enabl
 
 ### Founder outreach (Admin → Outreach)
 
-Lead search (RapidAPI), LLM-drafted cold emails sent by hand from your own Gmail, and follow-up and reply tracking. Set `RAPIDAPI_KEY`, `LLM_API_KEY` and `LLM_MODEL`. Setup, deliverability, the daily routine and the legal checklist are in [docs/OUTREACH.md](docs/OUTREACH.md).
+Lead search (RapidAPI), Rapid Router-drafted cold emails sent by hand from your own Gmail, and follow-up and reply tracking. Set `RAPIDAPI_KEY` and `RAPIDROUTER_API_KEY`; the default model is `openai/gpt-4o-mini`. Setup, deliverability, the daily routine and the legal checklist are in [docs/OUTREACH.md](docs/OUTREACH.md).
 
 ### Billing (Dodo Payments / Stripe Fallback)
 

@@ -60,9 +60,9 @@ export default defineConfig({
       PLATFORM_ADMIN_SESSION_SECRET: 'e2e-platform-admin-session-secret-0123456789',
       RAPIDAPI_KEY: 'e2e-rapidapi-key',
       RAPIDAPI_LOCAL_BUSINESS_HOST: 'http://127.0.0.1:43125',
-      LLM_API_KEY: 'e2e-llm-key',
-      LLM_MODEL: 'e2e/mock-model',
-      LLM_BASE_URL: 'http://127.0.0.1:43125/v1',
+      RAPIDROUTER_API_KEY: 'e2e-llm-key',
+      RAPIDROUTER_MODEL: 'e2e/mock-model',
+      RAPIDROUTER_BASE_URL: 'http://127.0.0.1:43125/v1',
     },
   }],
 });

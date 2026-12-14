@@ -88,10 +88,13 @@ describe('email writer', () => {
     assert.match(system, /Never invent/);
     assert.match(user, /Venue: Corner Bistro/);
     assert.match(user, /Google reviews: 320/);
-    assert.match(user, /first email/);
-    const followUp = buildPrompt({ lead, step: 2, settings, previous: [{ step: 1, subject: 'lost tickets', body: 'Hi' }], trialDays: 14 });
+    assert.match(user, /first email/i);
+    const followUp = buildPrompt({ lead, step: 2, settings, previous: [{ step: 1, subject: 'lost tickets', body: `Hi\n\n${emailFooter(settings)}` }], trialDays: 14 });
     assert.match(followUp.user, /do not repeat them/);
-    assert.match(followUp.user, /follow-up 1/);
+    assert.match(followUp.user, /follow-up 1/i);
+    assert.doesNotMatch(followUp.user, /Reply "no"/);
+    const longHistory = buildPrompt({ lead, step: 3, settings, previous: [{ step: 1, subject: 'lost tickets', body: 'x'.repeat(3000) }], trialDays: 14 });
+    assert.ok(longHistory.user.length < 1200, 'edited email history is bounded');
   });
 
   test('parses fenced JSON and strips fake reply prefixes', () => {
@@ -103,20 +106,22 @@ describe('email writer', () => {
   });
 
   test('calls an OpenAI-compatible endpoint with the configured model', async () => {
-    process.env.LLM_API_KEY = 'k';
-    process.env.LLM_MODEL = 'some/model';
-    let sent: { url: string; body: { model: string; messages: unknown[] } } | null = null;
+    process.env.RAPIDROUTER_API_KEY = 'k';
+    process.env.RAPIDROUTER_MODEL = 'openai/gpt-4o-mini';
+    let sent: { url: string; headers: Record<string, string>; body: { model: string; max_tokens: number; messages: unknown[] } } | null = null;
     const fake = (async (url: string, init: RequestInit) => {
-      sent = { url, body: JSON.parse(String(init.body)) };
-      return new Response(JSON.stringify({ model: 'some/model', choices: [{ message: { content: '{"subject":"quick one","body":"Hi team, question?"}' } }] }));
+      sent = { url, headers: init.headers as Record<string, string>, body: JSON.parse(String(init.body)) };
+      return new Response(JSON.stringify({ model: 'openai/gpt-4o-mini', choices: [{ message: { content: '{"subject":"quick one","body":"Hi team, question?"}' } }] }));
     }) as unknown as typeof fetch;
     const result = await writeDraft({ lead, step: 1, settings, previous: [], trialDays: 14 }, fake);
     assert.equal(result.subject, 'quick one');
-    const request = sent as unknown as { url: string; body: { model: string } };
-    assert.equal(request.url, 'https://openrouter.ai/api/v1/chat/completions');
-    assert.equal(request.body.model, 'some/model');
-    delete process.env.LLM_API_KEY;
-    delete process.env.LLM_MODEL;
+    const request = sent as unknown as { url: string; headers: Record<string, string>; body: { model: string; max_tokens: number } };
+    assert.equal(request.url, 'https://rapidrouter.ai/api/v1/chat/completions');
+    assert.equal(request.headers.Authorization, 'Bearer k');
+    assert.equal(request.body.model, 'openai/gpt-4o-mini');
+    assert.equal(request.body.max_tokens, 220);
+    delete process.env.RAPIDROUTER_API_KEY;
+    delete process.env.RAPIDROUTER_MODEL;
   });
 
   test('footer identifies the sender and offers an opt-out', () => {

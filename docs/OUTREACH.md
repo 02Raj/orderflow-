@@ -29,9 +29,11 @@ To automate later, use a provider that explicitly allows cold outreach (for exam
 | --- | --- | --- |
 | `RAPIDAPI_KEY` | For lead search | Your RapidAPI key. Subscribe to **Local Business Data** (OpenWeb Ninja) on RapidAPI first. |
 | `RAPIDAPI_LOCAL_BUSINESS_HOST` | No | Defaults to `local-business-data.p.rapidapi.com`. Change only if RapidAPI gives you a different host. |
-| `LLM_API_KEY` | For drafts | Your OpenRouter key (or any OpenAI-compatible provider's key). |
-| `LLM_MODEL` | For drafts | Model id as the provider spells it, e.g. an id copied from [openrouter.ai/models](https://openrouter.ai/models). Pick a strong writing model: drafts are short, so cost per email is tiny. |
-| `LLM_BASE_URL` | No | Defaults to `https://openrouter.ai/api/v1`. Set it to use another OpenAI-compatible provider. |
+| `RAPIDROUTER_API_KEY` | For drafts | Your Rapid Router API key. |
+| `RAPIDROUTER_MODEL` | No | Defaults to `openai/gpt-4o-mini`. Set a different [Rapid Router model](https://rapidrouter.ai/models) if needed. |
+| `RAPIDROUTER_BASE_URL` | No | Defaults to `https://rapidrouter.ai/api/v1`. |
+
+The writer uses a compact product brief, removes the app's signature from follow-up history, limits unusually long edited email excerpts, and caps output tokens by email step (220, 180, then 160). Drafts still need review before sending.
 
 The admin portal also needs `PLATFORM_ADMIN_EMAIL`, `PLATFORM_ADMIN_PASSWORD` and `PLATFORM_ADMIN_SESSION_SECRET` (see the README). Redeploy after adding variables. Until all of the above are set, the Outreach tab shows a yellow "Setup needed" banner.
 
@@ -104,9 +106,9 @@ The dark **90-day bet** panel tracks the continue, pivot and stop test from STRA
 | RapidAPI refused the key | Check the key, and that you are subscribed to Local Business Data. |
 | RapidAPI quota or rate limit reached | Wait, or upgrade the RapidAPI plan. |
 | The lead search timed out | Use a smaller limit. Email extraction crawls every website. |
-| Add LLM_API_KEY and LLM_MODEL… | Set both and redeploy. |
-| The LLM request failed (404/400) | `LLM_MODEL` is probably misspelled. Copy the id exactly from the provider. |
-| The LLM account is out of credit | Top up OpenRouter. |
+| Add RAPIDROUTER_API_KEY… | Set the key and redeploy. |
+| The Rapid Router request failed (404/400) | `RAPIDROUTER_MODEL` may be misspelled. Copy the id exactly from Rapid Router. |
+| The LLM account is out of credit | Top up Rapid Router or select a free model. |
 | Daily cap reached | Stop for today. Raise the cap only after the domain is warmed up. |
 | Add your name and postal address… | Fill in Sender settings. |
 
@@ -136,4 +138,4 @@ API (prefix `/api/admin/outreach`, platform-admin cookie required):
 | PATCH / DELETE | `/messages/:id` | Edits / discards a draft |
 | POST | `/messages/:id/sent` | Logs a send: enforces the cap, opt-outs and identity, and schedules the follow-up |
 
-Sources for the policy and deliverability points above: [Resend AUP](https://resend.com/legal/acceptable-use), [ICO business-to-business marketing](https://ico.org.uk/for-organisations/direct-marketing-and-privacy-and-electronic-communications/business-to-business-marketing/), [Gmail and Yahoo sender requirements (Red Sift)](https://redsift.com/guides/bulk-email-sender-requirements), [OpenWeb Ninja Local Business Data](https://www.openwebninja.com/api/local-business-data), [OpenRouter API reference](https://openrouter.ai/docs/api/reference/overview).
+Sources for the policy and deliverability points above: [Resend AUP](https://resend.com/legal/acceptable-use), [ICO business-to-business marketing](https://ico.org.uk/for-organisations/direct-marketing-and-privacy-and-electronic-communications/business-to-business-marketing/), [Gmail and Yahoo sender requirements (Red Sift)](https://redsift.com/guides/bulk-email-sender-requirements), [OpenWeb Ninja Local Business Data](https://www.openwebninja.com/api/local-business-data), [Rapid Router API reference](https://rapidrouter.ai/docs/reference).

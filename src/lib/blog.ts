@@ -34,7 +34,7 @@ const NEW_POSTS_PUBLISHED_AT = "2026-12-07";
 export const BLOG_UPDATED_AT = "2026-12-07";
 
 export const blogCover = {
-  src: "/blog/cafe-before-service.webp",
+  src: "https://ik.imagekit.io/jxydeskzlm/cafe-before-service.webp",
   alt: "A barista setting out a menu stand at a café counter before service",
 };
 

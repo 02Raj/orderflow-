@@ -105,7 +105,7 @@ export function OutreachWorkspace({ onSignedOut }: { onSignedOut: () => void }) 
   const { stats, settings, config } = overview;
   const setupMissing = [
     !config.leadSearch && "RAPIDAPI_KEY (lead search)",
-    !config.writer && "LLM_API_KEY and LLM_MODEL (email drafts)",
+    !config.writer && "RAPIDROUTER_API_KEY (email drafts)",
     (!settings.senderName || !settings.postalAddress) && "your name and postal address (Settings below)",
   ].filter(Boolean);
 

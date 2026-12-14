@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Image from "next/image";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { BrandLink } from "@/components/brand";
@@ -524,6 +525,27 @@ export default function HomePage() {
               </li>
             ))}
           </ol>
+          <figure className="mt-8 overflow-hidden rounded-[1.75rem] border border-[var(--rule)] bg-[var(--board)] text-[var(--ticket)] shadow-[var(--shadow)]">
+            <div className="relative aspect-[4/3] sm:aspect-[16/9]">
+              <Image
+                fill
+                src="https://ik.imagekit.io/jxydeskzlm/table-to-kitchen.webp"
+                alt="Illustrative café scene: a server carries a dish while a chef checks a tablet at the kitchen pass"
+                sizes="(min-width: 1280px) 1216px, 100vw"
+                unoptimized
+                className="object-cover object-[60%_center] sm:object-center"
+              />
+            </div>
+            <figcaption className="flex flex-col gap-4 px-6 py-6 sm:flex-row sm:items-center sm:justify-between sm:px-8">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#edb39f]">Made for real service</p>
+                <p className="display mt-1 text-2xl sm:text-3xl">From the table to the kitchen pass.</p>
+              </div>
+              <Link href="/demo" className="btn shrink-0 border border-[#6e5a4d] bg-[#211b16] text-[var(--ticket)] hover:border-[#edb39f]">
+                Try the live demo <Icons.arrowRight size={17} />
+              </Link>
+            </figcaption>
+          </figure>
         </section>
 
         {/* Interactive Product Tour */}

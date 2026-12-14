@@ -7,7 +7,7 @@ import { SITE_URL } from "@/lib/site";
 type ArticleParams = { params: Promise<{ slug: string }> };
 
 const author = { "@type": "Organization", "@id": `${SITE_URL}/#organization`, name: "OrderNFlow", url: `${SITE_URL}/` };
-const socialImage = { url: `${SITE_URL}${blogCover.src}`, width: 1440, height: 960, alt: blogCover.alt };
+const socialImage = { url: blogCover.src, width: 1440, height: 960, alt: blogCover.alt };
 const signupHref = `${(process.env.NEXT_PUBLIC_APP_URL ?? "").replace(/\/$/, "")}/signup`;
 const dateLabel = (iso: string) =>
   new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });

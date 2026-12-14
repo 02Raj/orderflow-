@@ -34,7 +34,7 @@ test.describe('Admin outreach', () => {
     const banner = page.locator('div').filter({ has: page.getByText('Setup needed:', { exact: true }) }).last();
     await expect(banner).toContainText('your name and postal address');
     await expect(banner).not.toContainText('RAPIDAPI_KEY');
-    await expect(banner).not.toContainText('LLM_API_KEY');
+    await expect(banner).not.toContainText('RAPIDROUTER_API_KEY');
 
     // Sender settings open automatically while identity is missing.
     await page.getByLabel('Your name').fill('Dev Founder');

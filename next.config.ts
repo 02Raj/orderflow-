@@ -2,6 +2,12 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   distDir: process.env.NEXT_DIST_DIR || ".next",
+  images: {
+    remotePatterns: [
+      { protocol: "https", hostname: "ik.imagekit.io", pathname: "/jxydeskzlm/table-to-kitchen.webp" },
+      { protocol: "https", hostname: "ik.imagekit.io", pathname: "/jxydeskzlm/cafe-before-service.webp" },
+    ],
+  },
   allowedDevOrigins: ["127.0.0.1", "localhost"],
   serverExternalPackages: ["@electric-sql/pglite", "pg", "bcryptjs", "stripe"],
   outputFileTracingIncludes: {
