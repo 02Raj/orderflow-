@@ -79,6 +79,29 @@ create table if not exists billing_webhook_events (
   primary key (provider, event_id)
 );
 
+-- Payment trace for the platform admin: every checkout attempt, provider error and webhook
+-- outcome (including the provider's exact failure reason), kept separate from venue audit logs.
+create table if not exists payment_logs (
+  id uuid primary key,
+  created_at timestamptz not null default now(),
+  provider text not null,
+  level text not null check (level in ('info', 'warn', 'error')),
+  event text not null,
+  outcome text,
+  restaurant_id uuid references restaurants (id) on delete set null,
+  event_id text,
+  payment_id text,
+  subscription_id text,
+  customer_email text,
+  amount integer,
+  currency text,
+  error_code text,
+  error_message text,
+  detail jsonb not null default '{}'::jsonb
+);
+create index if not exists payment_logs_created_idx on payment_logs (created_at desc);
+create index if not exists payment_logs_restaurant_idx on payment_logs (restaurant_id, created_at desc);
+
 create table if not exists dining_tables (
   id uuid primary key,
   restaurant_id uuid not null references restaurants (id) on delete cascade,

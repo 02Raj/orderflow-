@@ -995,6 +995,98 @@ describe('dodo payments webhook', () => {
     delete process.env.DODO_PAYMENTS_WEBHOOK_KEY;
   });
 
+  test('records payment failures, checkout errors and rejected webhooks in payment_logs', async () => {
+    const secretRaw = Buffer.from('test-dodo-webhook-secret-32-bytes!!').toString('base64');
+    process.env.DODO_PAYMENTS_WEBHOOK_KEY = `whsec_${secretRaw}`;
+    const ts = String(Math.floor(Date.now() / 1000));
+    const sign = (id: string, body: string) =>
+      `v1,${createHmac('sha256', Buffer.from(secretRaw, 'base64')).update(`${id}.${ts}.${body}`).digest('base64')}`;
+    type LogRow = { level: string; event: string; outcome: string; restaurant_id: string | null; error_code: string | null; error_message: string | null; amount: number | null; payment_id: string | null };
+    const latest = (event: string) => db.one<LogRow>('select * from payment_logs where event = $1 order by created_at desc limit 1', [event]);
+
+    const failedBody = JSON.stringify({
+      type: 'payment.failed',
+      timestamp: new Date().toISOString(),
+      data: {
+        payment_id: 'pay_failed_1', status: 'failed', total_amount: 2900, currency: 'USD',
+        error_code: 'INSUFFICIENT_FUNDS', error_message: 'Your card has insufficient funds.',
+        customer: { customer_id: 'cus_x', email: 'owner@example.test' },
+        metadata: { restaurant_id: owner.restaurantId },
+      },
+    });
+    await billing.handleDodoEvent(failedBody, { id: 'msg_pay_failed', timestamp: ts, signature: sign('msg_pay_failed', failedBody) });
+    const failed = await latest('payment.failed');
+    assert.equal(failed?.level, 'error');
+    assert.equal(failed?.error_code, 'INSUFFICIENT_FUNDS');
+    assert.equal(failed?.error_message, 'Your card has insufficient funds.');
+    assert.equal(failed?.amount, 2900);
+    assert.equal(failed?.payment_id, 'pay_failed_1');
+    assert.equal(failed?.restaurant_id, owner.restaurantId);
+
+    await assert.rejects(() => billing.handleDodoEvent('{}', { id: 'msg_forged', timestamp: ts, signature: 'v1,forged' }), /invalid/i);
+    const rejected = await latest('webhook.rejected');
+    assert.equal(rejected?.outcome, 'invalid_signature');
+    delete process.env.DODO_PAYMENTS_WEBHOOK_KEY;
+
+    const originalFetch = globalThis.fetch;
+    process.env.DODO_PAYMENTS_API_KEY = 'test_api_key';
+    process.env.DODO_PRODUCT_ID = 'pdt_monthly_test';
+    await db.query(`update subscriptions set status = 'trialing', provider_subscription_id = null where restaurant_id = $1`, [owner.restaurantId]);
+    globalThis.fetch = async () => Response.json({ code: 'INVALID_REQUEST_PARAMETERS', message: 'product_id not found' }, { status: 422 });
+    try {
+      await assert.rejects(() => billing.createCheckout(owner, '/', '/'), /could not be created/);
+      const checkout = await latest('checkout.create');
+      assert.equal(checkout?.level, 'error');
+      assert.equal(checkout?.outcome, 'http_422');
+      assert.equal(checkout?.error_code, 'INVALID_REQUEST_PARAMETERS');
+      assert.equal(checkout?.error_message, 'product_id not found');
+    } finally {
+      globalThis.fetch = originalFetch;
+      delete process.env.DODO_PAYMENTS_API_KEY;
+      delete process.env.DODO_PRODUCT_ID;
+    }
+  });
+
+  test('platform admin can list and filter payment logs', async (t) => {
+    const processState = globalThis as typeof globalThis & { orderflowDb?: DatabaseService };
+    const previousDb = processState.orderflowDb;
+    processState.orderflowDb = db;
+    const previousEnv = { e: process.env.PLATFORM_ADMIN_EMAIL, p: process.env.PLATFORM_ADMIN_PASSWORD, s: process.env.PLATFORM_ADMIN_SESSION_SECRET };
+    process.env.PLATFORM_ADMIN_EMAIL = 'platform-admin@example.test';
+    process.env.PLATFORM_ADMIN_PASSWORD = 'platform-admin-password-long';
+    process.env.PLATFORM_ADMIN_SESSION_SECRET = 'x'.repeat(40);
+    t.after(() => {
+      processState.orderflowDb = previousDb;
+      for (const [key, value] of [['PLATFORM_ADMIN_EMAIL', previousEnv.e], ['PLATFORM_ADMIN_PASSWORD', previousEnv.p], ['PLATFORM_ADMIN_SESSION_SECRET', previousEnv.s]] as const) {
+        if (value === undefined) delete process.env[key]; else process.env[key] = value;
+      }
+    });
+    const { dispatchAdmin } = await import('../src/server/admin');
+
+    await billing.logPayment({
+      provider: 'dodo', level: 'error', event: 'payment.failed', outcome: 'recorded', restaurantId: owner.restaurantId,
+      paymentId: 'pay_admin_trace', errorCode: 'CARD_DECLINED', errorMessage: 'Do not honour', amount: 29000, currency: 'USD',
+    });
+
+    const login = await dispatchAdmin(new NextRequest('http://127.0.0.1:43123/api/admin/login', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: process.env.PLATFORM_ADMIN_EMAIL, password: process.env.PLATFORM_ADMIN_PASSWORD }),
+    }), '/admin/login');
+    const cookie = login.headers.get('set-cookie')?.split(';')[0] ?? '';
+    assert.match(cookie, /^orderflow_platform_admin=/);
+
+    const unauthorised = dispatchAdmin(new NextRequest('http://127.0.0.1:43123/api/admin/payments'), '/admin/payments');
+    await assert.rejects(unauthorised, /sign in/i);
+
+    const result = await dispatchAdmin(new NextRequest('http://127.0.0.1:43123/api/admin/payments?level=error&kind=payment&q=pay_admin_trace', { headers: { cookie } }), '/admin/payments');
+    const body = await result.json() as { rows: { paymentId: string; errorCode: string; venueName: string }[]; summary: { failedPayments7d: number } };
+    assert.equal(body.rows.length, 1);
+    assert.equal(body.rows[0].paymentId, 'pay_admin_trace');
+    assert.equal(body.rows[0].errorCode, 'CARD_DECLINED');
+    assert.ok(body.rows[0].venueName);
+    assert.ok(body.summary.failedPayments7d >= 1);
+  });
+
   test('creates a test checkout with remaining trial and tax collection enabled', async () => {
     const originalFetch = globalThis.fetch;
     const originalAppUrl = process.env.APP_PUBLIC_URL;

@@ -100,6 +100,11 @@ export async function dispatchAdmin(request: NextRequest, path: string) {
     return response(await dashboard(request.nextUrl.searchParams));
   }
 
+  if (request.method === 'GET' && path === '/admin/payments') {
+    await requireAdmin(request);
+    return response(await paymentLogs(request.nextUrl.searchParams));
+  }
+
   const userStatusMatch = path.match(/^\/admin\/users\/([\da-f-]{36})\/status$/i);
   if (request.method === 'PATCH' && userStatusMatch) {
     await requireAdmin(request);
@@ -266,6 +271,63 @@ async function dashboard(params: URLSearchParams) {
     rows: rows.slice(0, PAGE_SIZE),
     page,
     hasNext: rows.length > PAGE_SIZE,
+    generatedAt: new Date().toISOString(),
+  };
+}
+
+const PAYMENT_LOG_KINDS: Record<string, string> = {
+  checkout: 'checkout.%',
+  webhook: 'webhook.%',
+  portal: 'portal.%',
+  payment: 'payment.%',
+  subscription: 'subscription.%',
+  refund: 'refund.%',
+  dispute: 'dispute.%',
+};
+
+/** Payment trace for the platform admin: checkout attempts, provider errors and webhook outcomes. */
+async function paymentLogs(params: URLSearchParams) {
+  const { db } = await getServices();
+  const level = ['info', 'warn', 'error'].includes(params.get('level') ?? '') ? params.get('level') : null;
+  const kind = PAYMENT_LOG_KINDS[params.get('kind') ?? ''] ?? null;
+  const search = (params.get('q') ?? '').trim().toLowerCase().slice(0, 120);
+  const requestedPage = Number(params.get('page') ?? 1);
+  const page = Number.isSafeInteger(requestedPage) && requestedPage > 0 ? Math.min(requestedPage, 1000) : 1;
+
+  const rows = await db.many(`
+    select l.id, l.created_at as "createdAt", l.provider, l.level, l.event, l.outcome,
+           l.restaurant_id as "venueId", r.name as "venueName", l.event_id as "eventId",
+           l.payment_id as "paymentId", l.subscription_id as "subscriptionId",
+           l.customer_email as "customerEmail", l.amount, l.currency,
+           l.error_code as "errorCode", l.error_message as "errorMessage", l.detail
+    from payment_logs l
+    left join restaurants r on r.id = l.restaurant_id
+    where ($1::text is null or l.level = $1)
+      and ($2::text is null or l.event like $2)
+      and ($3 = '' or strpos(lower(concat_ws(' ', r.name, l.customer_email, l.payment_id, l.subscription_id,
+                                            l.event_id, l.event, l.outcome, l.error_code, l.error_message)), $3) > 0)
+    order by l.created_at desc, l.id
+    limit $4 offset $5
+  `, [level, kind, search, PAGE_SIZE + 1, (page - 1) * PAGE_SIZE]);
+
+  const summary = await db.one(`
+    select
+      count(*) filter (where created_at >= now() - interval '24 hours')::int as "events24h",
+      count(*) filter (where level = 'error' and created_at >= now() - interval '24 hours')::int as "errors24h",
+      count(*) filter (where event = 'payment.failed' and created_at >= now() - interval '7 days')::int as "failedPayments7d",
+      count(*) filter (where event = 'payment.succeeded' and created_at >= now() - interval '7 days')::int as "succeededPayments7d",
+      count(*) filter (where event = 'checkout.create' and level = 'error' and created_at >= now() - interval '7 days')::int as "checkoutErrors7d",
+      count(*) filter (where event = 'webhook.rejected' and created_at >= now() - interval '24 hours')::int as "webhookRejected24h",
+      max(created_at) filter (where event not in ('checkout.create', 'portal.session', 'webhook.rejected')) as "lastWebhookAt"
+    from payment_logs
+  `);
+
+  return {
+    summary,
+    rows: rows.slice(0, PAGE_SIZE),
+    page,
+    hasNext: rows.length > PAGE_SIZE,
+    mode: process.env.DODO_PAYMENTS_API_KEY ? (process.env.DODO_PAYMENTS_ENV === 'live_mode' ? 'live' : 'test') : 'not configured',
     generatedAt: new Date().toISOString(),
   };
 }
