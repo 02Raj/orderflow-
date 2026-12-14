@@ -943,6 +943,19 @@ describe('dodo payments webhook', () => {
     assert.equal(active.provider, 'dodo');
     assert.equal(active.priceLabel, 'US$290 / year');
 
+    const planBody = JSON.stringify({
+      type: 'subscription.plan_changed',
+      data: { subscription_id: 'sub_dodo_123', metadata: { billing_interval: 'monthly' } },
+    });
+    await billing.handleDodoEvent(planBody, {
+      id: 'msg_plan',
+      timestamp: ts,
+      signature: sign('msg_plan', ts, planBody),
+    });
+    const switched = await billing.status(owner.restaurantId);
+    assert.equal(switched.status, 'active');
+    assert.equal(switched.priceLabel, 'US$29 / month');
+
     const cancelBody = JSON.stringify({
       type: 'subscription.cancelled',
       data: { subscription_id: 'sub_dodo_123' },

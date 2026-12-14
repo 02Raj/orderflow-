@@ -25,6 +25,8 @@ const PUBLIC_PATHS = new Set([
   'GET /billing/mock-confirm',
   'POST /billing/webhook/stripe',
   'POST /billing/webhook/dodo',
+  // Alias: the live Dodo dashboard endpoint is registered as /api/billing/webhook.
+  'POST /billing/webhook',
 ]);
 
 const EXISTING_SERVICE_WRITES = [
@@ -918,7 +920,7 @@ export async function dispatch(request: NextRequest, segments: string[]): Promis
       return json(await svc.billing.handleStripeEvent(raw, signature));
     }
 
-    if ((PAYMENTS_ENABLED || svc.billing.dodoEnabled) && method === 'POST' && path === '/billing/webhook/dodo') {
+    if ((PAYMENTS_ENABLED || svc.billing.dodoEnabled) && method === 'POST' && (path === '/billing/webhook/dodo' || path === '/billing/webhook')) {
       const raw = await request.text();
       return json(
         await svc.billing.handleDodoEvent(raw, {

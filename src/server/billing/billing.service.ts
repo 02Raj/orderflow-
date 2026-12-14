@@ -412,6 +412,18 @@ export class BillingService {
               current_period_end: data.next_billing_date ?? servicePeriod?.ends_at ?? undefined,
             });
             break;
+          case 'subscription.plan_changed':
+            // Monthly <-> yearly switch from the customer portal: refresh plan details only,
+            // never change access status (the sub may be on hold while switching).
+            await this.db.query(
+              `update subscriptions
+               set billing_interval = coalesce($2, billing_interval),
+                   current_period_end = coalesce($3, current_period_end),
+                   updated_at = now()
+               where restaurant_id = $1`,
+              [restaurantId, this.dodoBillingInterval(data) ?? null, data.next_billing_date ?? null],
+            );
+            break;
           case 'subscription.past_due':
             await this.setStatus(restaurantId, 'past_due');
             break;
