@@ -6,6 +6,7 @@ import { api, ApiError } from "@/lib/api";
 import { saveSession, SessionUser } from "@/lib/session";
 import { taxGuestHint } from "@/lib/tax";
 import { BrandLink } from "@/components/brand";
+import { captureAttribution, clearAttribution, REFERRAL_SOURCES, storedAttribution } from "@/lib/attribution";
 
 interface TaxRegion {
   code: string;
@@ -66,6 +67,7 @@ export default function SignupPage() {
   const [currentSetup, setCurrentSetup] = useState("paper");
   const [setupSearch, setSetupSearch] = useState("");
   const [city, setCity] = useState("");
+  const [referralSource, setReferralSource] = useState("");
 
   const [form, setForm] = useState({
     firstName: "",
@@ -77,6 +79,11 @@ export default function SignupPage() {
     taxRegion: "NYC",
   });
   const [agreed, setAgreed] = useState(true);
+
+  useEffect(() => {
+    // A campaign link may point straight at /signup; the layout captures too, this keeps it explicit.
+    captureAttribution();
+  }, []);
 
   useEffect(() => {
     api<Preset[]>("/auth/country-presets")
@@ -165,8 +172,11 @@ export default function SignupPage() {
           restaurantName: form.restaurantName.trim(),
           countryCode: form.countryCode,
           taxRegion: form.taxRegion || undefined,
+          attribution: storedAttribution() ?? undefined,
+          referralSource: referralSource || undefined,
         },
       });
+      clearAttribution();
       saveSession(res.token, res.user);
       if (typeof window !== "undefined") {
         window.localStorage.setItem(
@@ -545,6 +555,22 @@ export default function SignupPage() {
                         Minimum 8 characters
                       </span>
                     )}
+                  </label>
+
+                  <label className="text-xs font-medium text-[var(--ink-soft)]">
+                    How did you hear about us? (optional)
+                    <select
+                      className="field mt-1 text-sm text-[var(--ink)]"
+                      value={referralSource}
+                      onChange={(e) => setReferralSource(e.target.value)}
+                    >
+                      <option value="">Choose one</option>
+                      {REFERRAL_SOURCES.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.label}
+                        </option>
+                      ))}
+                    </select>
                   </label>
 
                   <label className="mt-1 flex items-start gap-2 text-xs text-[var(--ink-soft)]">

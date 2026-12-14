@@ -205,6 +205,11 @@ async function dashboard(params: URLSearchParams) {
                  'unavailable'
                ) as "subscription",
                s.trial_ends_at as "trialEndsAt",
+               -- Read through to_jsonb so the list still loads before the attribution columns are migrated.
+               to_jsonb(r) ->> 'referral_source' as "referralSource",
+               to_jsonb(r) ->> 'utm_source' as "utmSource",
+               to_jsonb(r) ->> 'utm_medium' as "utmMedium",
+               to_jsonb(r) ->> 'utm_campaign' as "utmCampaign",
                staff.total as "users", activity.recent as "recentOrders", activity.latest as "lastOrderAt"
         from restaurants r
         left join subscriptions s on s.restaurant_id = r.id

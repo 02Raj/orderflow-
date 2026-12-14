@@ -227,6 +227,8 @@ export async function dispatch(request: NextRequest, segments: string[]): Promis
         restaurantName?: string;
         countryCode?: string;
         taxRegion?: string;
+        attribution?: unknown;
+        referralSource?: unknown;
       }>(request);
       if (!body.email || !body.password || !body.fullName || !body.restaurantName || !body.countryCode) {
         throw new BadRequestException('Missing required signup fields');
@@ -240,6 +242,8 @@ export async function dispatch(request: NextRequest, segments: string[]): Promis
           restaurantName: body.restaurantName,
           countryCode: body.countryCode,
           taxRegion: body.taxRegion,
+          attribution: body.attribution,
+          referralSource: body.referralSource,
         }),
       );
     }

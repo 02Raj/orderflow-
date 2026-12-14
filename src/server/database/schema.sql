@@ -258,6 +258,12 @@ alter table restaurants add column if not exists payment_methods jsonb;
 -- A venue without a business root is its own primary location.
 alter table restaurants add column if not exists business_root_id uuid references restaurants (id) on delete restrict;
 create index if not exists restaurants_business_root_idx on restaurants (business_root_id);
+-- Signup attribution: last-touch UTMs from the landing URL + the optional "How did you hear about us?" answer.
+alter table restaurants add column if not exists utm_source text;
+alter table restaurants add column if not exists utm_medium text;
+alter table restaurants add column if not exists utm_campaign text;
+alter table restaurants add column if not exists utm_content text;
+alter table restaurants add column if not exists referral_source text;
 alter table orders add column if not exists correction_summary text;
 alter table orders add column if not exists tax_rate_snapshot_bp integer;
 alter table orders add column if not exists tax_inclusive_snapshot boolean;

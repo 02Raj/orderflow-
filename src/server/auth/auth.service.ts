@@ -12,6 +12,12 @@ import { PAYMENTS_ENABLED } from '../../lib/payments';
 import { MAIL } from '../../lib/site';
 import { DEMO_ENABLED, DEMO_SLUG } from '../../lib/demo';
 import type { VenueLocation } from '../../lib/types';
+import {
+  normalizeAttribution,
+  normalizeReferralSource,
+  type ReferralSource,
+  type SignupAttribution,
+} from '../../lib/attribution';
 
 function trialDays(): number {
   const configured = Number(process.env.TRIAL_DAYS ?? 45);
@@ -25,6 +31,9 @@ export interface SignupInput {
   restaurantName: string;
   countryCode: string;
   taxRegion?: string;
+  /** Untrusted client values; validated by normalizeAttribution / normalizeReferralSource. */
+  attribution?: unknown;
+  referralSource?: unknown;
 }
 
 interface UserRow {
@@ -98,13 +107,17 @@ export class AuthService {
 
     await this.seedTables(this.db, restaurantId);
 
+    const attribution = normalizeAttribution(input.attribution);
+    const referralSource = normalizeReferralSource(input.referralSource);
+    await this.saveSignupAttribution(restaurantId, attribution, referralSource);
+
     await this.audit.record({
       restaurantId,
       userId,
       action: 'signup',
       entity: 'restaurant',
       entityId: restaurantId,
-      metadata: { countryCode: preset.countryCode, taxRegion: region?.code ?? null, slug },
+      metadata: { countryCode: preset.countryCode, taxRegion: region?.code ?? null, slug, ...attribution, referralSource },
     });
 
     return this.issueToken({
@@ -114,6 +127,38 @@ export class AuthService {
       fullName: input.fullName.trim(),
       role: 'owner',
     });
+  }
+
+  /**
+   * Best effort, after the venue exists: a database that has not run the attribution
+   * migration yet must still let owners sign up. The audit entry keeps a copy either way.
+   */
+  private async saveSignupAttribution(
+    restaurantId: string,
+    attribution: SignupAttribution,
+    referralSource: ReferralSource | null,
+  ) {
+    if (!referralSource && !Object.keys(attribution).length) return;
+    try {
+      await this.db.query(
+        `update restaurants
+            set utm_source = $2, utm_medium = $3, utm_campaign = $4, utm_content = $5, referral_source = $6
+          where id = $1`,
+        [
+          restaurantId,
+          attribution.utmSource ?? null,
+          attribution.utmMedium ?? null,
+          attribution.utmCampaign ?? null,
+          attribution.utmContent ?? null,
+          referralSource,
+        ],
+      );
+    } catch (err) {
+      console.warn(
+        '[signup] attribution not saved; run the restaurants attribution migration:',
+        err instanceof Error ? err.message : err,
+      );
+    }
   }
 
   private async seedTables(db: QueryClient, restaurantId: string) {

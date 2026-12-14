@@ -1578,3 +1578,191 @@ describe('upsell and guest feedback', () => {
     await assert.rejects(restaurants.update(owner, { googleReviewUrl: 'http://not-secure.example' }), /https/);
   });
 });
+
+describe('signup attribution', () => {
+  test('reads UTMs from a landing URL and cleans what the client sends', async () => {
+    const { attributionFromSearch, normalizeAttribution, normalizeReferralSource, ATTRIBUTION_VALUE_MAX } = await import('../src/lib/attribution');
+    assert.deepEqual(
+      attributionFromSearch('?utm_source=instagram&utm_medium=dm&utm_campaign=launch&utm_content=angle-a&fbclid=x'),
+      { utmSource: 'instagram', utmMedium: 'dm', utmCampaign: 'launch', utmContent: 'angle-a' },
+    );
+    assert.equal(attributionFromSearch('?ref=home&utm_source=%20%20'), null);
+    assert.deepEqual(
+      normalizeAttribution({ utmSource: ' ig\u0000 ', utmMedium: 42, utmCampaign: 'x'.repeat(500), evil: 'drop me' }),
+      { utmSource: 'ig', utmCampaign: 'x'.repeat(ATTRIBUTION_VALUE_MAX) },
+    );
+    assert.deepEqual(normalizeAttribution(['instagram']), {});
+    assert.deepEqual(normalizeAttribution('utm_source=instagram'), {});
+    assert.equal(normalizeReferralSource(' Instagram '), 'instagram');
+    assert.equal(normalizeReferralSource('tiktok'), null);
+    assert.equal(normalizeReferralSource(undefined), null);
+  });
+
+  test('browser store keeps the last campaign touch until it expires', async (t) => {
+    const lib = await import('../src/lib/attribution');
+    const memory = new Map<string, string>();
+    const g = globalThis as unknown as { window?: unknown };
+    const previousWindow = g.window;
+    g.window = {
+      location: { search: '' },
+      localStorage: {
+        getItem: (k: string) => memory.get(k) ?? null,
+        setItem: (k: string, v: string) => void memory.set(k, v),
+        removeItem: (k: string) => void memory.delete(k),
+      },
+    };
+    t.after(() => { g.window = previousWindow; });
+
+    const day = 24 * 60 * 60 * 1000;
+    lib.captureAttribution('?utm_source=google&utm_medium=cpc', 1_000);
+    lib.captureAttribution('?page=pricing', 2_000); // no UTMs: keeps the earlier touch
+    assert.deepEqual(lib.storedAttribution(3_000), { utmSource: 'google', utmMedium: 'cpc' });
+    lib.captureAttribution('?utm_source=instagram&utm_campaign=launch', 4_000); // new campaign replaces the whole set
+    assert.deepEqual(lib.storedAttribution(5_000), { utmSource: 'instagram', utmCampaign: 'launch' });
+    assert.equal(lib.storedAttribution(4_000 + lib.ATTRIBUTION_TTL_MS + day), null);
+    assert.equal(memory.size, 0, 'expired attribution is removed');
+    lib.captureAttribution('?utm_source=instagram', 10_000);
+    lib.clearAttribution();
+    assert.equal(lib.storedAttribution(10_001), null);
+  });
+
+  test('signup API saves UTMs and the referral answer on the venue, and keeps the 45-day trial', async (t) => {
+    const processState = globalThis as typeof globalThis & { orderflowDb?: DatabaseService };
+    const previousDb = processState.orderflowDb;
+    processState.orderflowDb = db;
+    t.after(() => { processState.orderflowDb = previousDb; });
+
+    const signup = (body: Record<string, unknown>) => dispatch(new NextRequest('http://localhost/api/auth/signup', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-forwarded-for': `203.0.113.${Math.floor(Math.random() * 200) + 1}` },
+      body: JSON.stringify({ password: 'attribution-pass-1', fullName: 'Ana Source', countryCode: 'US', ...body }),
+    }), ['auth', 'signup']);
+    const venueRow = (restaurantId: string) => db.one<Record<string, string | null>>(
+      `select r.utm_source, r.utm_medium, r.utm_campaign, r.utm_content, r.referral_source,
+              s.status, s.trial_ends_at::text as trial_ends_at
+         from restaurants r join subscriptions s on s.restaurant_id = r.id where r.id = $1`,
+      [restaurantId],
+    );
+
+    const res = await signup({
+      email: 'ig-owner@attribution.test', restaurantName: 'Instagram Cafe',
+      attribution: { utmSource: 'instagram', utmMedium: 'dm', utmCampaign: 'launch', utmContent: 'angle-a' },
+      referralSource: 'instagram',
+    });
+    const created = await res.json();
+    assert.equal(res.status, 200, created.message);
+    const row = await venueRow(created.user.restaurantId);
+    assert.equal(row?.utm_source, 'instagram');
+    assert.equal(row?.utm_medium, 'dm');
+    assert.equal(row?.utm_campaign, 'launch');
+    assert.equal(row?.utm_content, 'angle-a');
+    assert.equal(row?.referral_source, 'instagram');
+    assert.equal(row?.status, 'trialing');
+    const trialDaysLeft = (Date.parse(row!.trial_ends_at!) - Date.now()) / 86_400_000;
+    assert.ok(trialDaysLeft > 44.9 && trialDaysLeft <= 45, `trial is ${trialDaysLeft} days`);
+    const auditRow = await db.one<{ metadata: Record<string, unknown> }>(
+      "select metadata from audit_logs where restaurant_id = $1 and action = 'signup'", [created.user.restaurantId],
+    );
+    assert.equal(auditRow?.metadata.utmSource, 'instagram');
+    assert.equal(auditRow?.metadata.referralSource, 'instagram');
+
+    // Junk is dropped, not rejected: the owner still gets their venue.
+    const junk = await signup({
+      email: 'junk@attribution.test', restaurantName: 'Junk Cafe',
+      attribution: { utmSource: 'y'.repeat(300), utmMedium: { nested: true } }, referralSource: 'tiktok',
+    });
+    const junkBody = await junk.json();
+    assert.equal(junk.status, 200, junkBody.message);
+    const junkRow = await venueRow(junkBody.user.restaurantId);
+    assert.equal(junkRow?.utm_source?.length, 120);
+    assert.equal(junkRow?.utm_medium, null);
+    assert.equal(junkRow?.referral_source, null);
+
+    // Old clients that send neither field are unchanged.
+    const plain = await signup({ email: 'plain@attribution.test', restaurantName: 'Plain Cafe' });
+    const plainBody = await plain.json();
+    assert.equal(plain.status, 200, plainBody.message);
+    const plainRow = await venueRow(plainBody.user.restaurantId);
+    assert.equal(plainRow?.utm_source, null);
+    assert.equal(plainRow?.referral_source, null);
+    assert.equal(plainRow?.status, 'trialing');
+  });
+
+  test('signup still works on a database without the attribution columns', async (t) => {
+    const columns = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'referral_source'];
+    await db.query(`alter table restaurants ${columns.map((c) => `drop column ${c}`).join(', ')}`);
+    t.after(async () => {
+      for (const c of columns) await db.query(`alter table restaurants add column if not exists ${c} text`);
+    });
+    const warn = t.mock.method(console, 'warn', () => undefined);
+    const res = await auth.signup({
+      email: 'premigration@attribution.test', password: 'premigration-pass', fullName: 'Pre Migration',
+      restaurantName: 'Pre Migration Cafe', countryCode: 'GB',
+      attribution: { utmSource: 'instagram' }, referralSource: 'instagram',
+    });
+    assert.ok(res.token);
+    assert.equal(warn.mock.callCount(), 1);
+    const auditRow = await db.one<{ metadata: Record<string, unknown> }>(
+      "select metadata from audit_logs where restaurant_id = $1 and action = 'signup'", [res.user.restaurantId],
+    );
+    assert.equal(auditRow?.metadata.utmSource, 'instagram', 'audit log keeps a copy');
+
+    const { dispatchAdmin } = await import('../src/server/admin');
+    const processState = globalThis as typeof globalThis & { orderflowDb?: DatabaseService };
+    const previousDb = processState.orderflowDb;
+    processState.orderflowDb = db;
+    const previousEnv = { e: process.env.PLATFORM_ADMIN_EMAIL, p: process.env.PLATFORM_ADMIN_PASSWORD, s: process.env.PLATFORM_ADMIN_SESSION_SECRET };
+    process.env.PLATFORM_ADMIN_EMAIL = 'platform-admin@example.test';
+    process.env.PLATFORM_ADMIN_PASSWORD = 'platform-admin-password-long';
+    process.env.PLATFORM_ADMIN_SESSION_SECRET = 'x'.repeat(40);
+    t.after(() => {
+      processState.orderflowDb = previousDb;
+      for (const [key, value] of [['PLATFORM_ADMIN_EMAIL', previousEnv.e], ['PLATFORM_ADMIN_PASSWORD', previousEnv.p], ['PLATFORM_ADMIN_SESSION_SECRET', previousEnv.s]] as const) {
+        if (value === undefined) delete process.env[key]; else process.env[key] = value;
+      }
+    });
+    const login = await dispatchAdmin(new NextRequest('http://127.0.0.1:43123/api/admin/login', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: process.env.PLATFORM_ADMIN_EMAIL, password: process.env.PLATFORM_ADMIN_PASSWORD }),
+    }), '/admin/login');
+    const cookie = login.headers.get('set-cookie')?.split(';')[0] ?? '';
+    const listed = await dispatchAdmin(new NextRequest('http://127.0.0.1:43123/api/admin/dashboard?q=pre%20migration', { headers: { cookie } }), '/admin/dashboard');
+    const body = await listed.json() as { rows: { name: string; referralSource: string | null }[] };
+    assert.equal(body.rows[0]?.name, 'Pre Migration Cafe', 'admin venue list loads before the migration');
+    assert.equal(body.rows[0]?.referralSource, null);
+  });
+
+  test('platform admin venue list shows the signup source', async (t) => {
+    const processState = globalThis as typeof globalThis & { orderflowDb?: DatabaseService };
+    const previousDb = processState.orderflowDb;
+    processState.orderflowDb = db;
+    const previousEnv = { e: process.env.PLATFORM_ADMIN_EMAIL, p: process.env.PLATFORM_ADMIN_PASSWORD, s: process.env.PLATFORM_ADMIN_SESSION_SECRET };
+    process.env.PLATFORM_ADMIN_EMAIL = 'platform-admin@example.test';
+    process.env.PLATFORM_ADMIN_PASSWORD = 'platform-admin-password-long';
+    process.env.PLATFORM_ADMIN_SESSION_SECRET = 'x'.repeat(40);
+    t.after(() => {
+      processState.orderflowDb = previousDb;
+      for (const [key, value] of [['PLATFORM_ADMIN_EMAIL', previousEnv.e], ['PLATFORM_ADMIN_PASSWORD', previousEnv.p], ['PLATFORM_ADMIN_SESSION_SECRET', previousEnv.s]] as const) {
+        if (value === undefined) delete process.env[key]; else process.env[key] = value;
+      }
+    });
+    const { dispatchAdmin } = await import('../src/server/admin');
+    const login = await dispatchAdmin(new NextRequest('http://127.0.0.1:43123/api/admin/login', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: process.env.PLATFORM_ADMIN_EMAIL, password: process.env.PLATFORM_ADMIN_PASSWORD }),
+    }), '/admin/login');
+    const cookie = login.headers.get('set-cookie')?.split(';')[0] ?? '';
+    await auth.signup({
+      email: 'admin-source@attribution.test', password: 'admin-source-pass', fullName: 'Admin Source',
+      restaurantName: 'Admin Source Cafe', countryCode: 'US',
+      attribution: { utmSource: 'instagram', utmMedium: 'dm', utmCampaign: 'launch' }, referralSource: 'instagram',
+    });
+    const listed = await dispatchAdmin(new NextRequest('http://127.0.0.1:43123/api/admin/dashboard?q=admin%20source%20cafe', { headers: { cookie } }), '/admin/dashboard');
+    const body = await listed.json() as { rows: { name: string; referralSource: string; utmSource: string; utmMedium: string; utmCampaign: string }[] };
+    assert.equal(body.rows[0]?.name, 'Admin Source Cafe');
+    assert.equal(body.rows[0]?.referralSource, 'instagram');
+    assert.equal(body.rows[0]?.utmSource, 'instagram');
+    assert.equal(body.rows[0]?.utmMedium, 'dm');
+    assert.equal(body.rows[0]?.utmCampaign, 'launch');
+  });
+});

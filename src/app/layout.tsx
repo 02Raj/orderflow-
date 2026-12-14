@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { IBM_Plex_Sans, Source_Serif_4 } from "next/font/google";
 import "./globals.css";
+import { AttributionCapture } from "@/components/attribution-capture";
 import { RegisterSw } from "@/components/register-sw";
 import { SITE_URL } from "@/lib/site";
 
@@ -51,6 +52,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html lang="en" className={`${sans.variable} ${serif.variable} h-full`}>
       <body className="min-h-full antialiased">
         <RegisterSw />
+        <AttributionCapture />
         {children}
       </body>
     </html>

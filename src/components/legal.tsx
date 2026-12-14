@@ -18,6 +18,13 @@ export function SiteFooter() {
           <Link href="/refund">Refunds</Link>
           <Link href="/dpa">DPA</Link>
           <Link href="/security">Security</Link>
+          <a
+            href="https://www.instagram.com/ordernflow.app/"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Instagram
+          </a>
           <a href={`mailto:${MAIL.privacy}`}>{MAIL.privacy}</a>
         </nav>
       </div>
