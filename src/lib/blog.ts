@@ -6,6 +6,8 @@ type BlogSection = {
 
 export type BlogFaq = { q: string; a: string };
 
+export type BlogCover = { src: string; alt: string; width: number; height: number };
+
 export type BlogPost = {
   /** Never change: URLs are submitted to Google Search Console. */
   slug: string;
@@ -25,6 +27,8 @@ export type BlogPost = {
   intro: string;
   sections: BlogSection[];
   related: string[];
+  /** Pick a scene that matches this article; existing posts fall back to blogCover. */
+  cover?: BlogCover;
   sources?: { label: string; url: string }[];
 };
 
@@ -36,11 +40,50 @@ export const BLOG_UPDATED_AT = "2026-12-07";
 export const blogCover = {
   src: "https://ik.imagekit.io/jxydeskzlm/cafe-before-service.webp",
   alt: "A barista setting out a menu stand at a café counter before service",
+  width: 1440,
+  height: 960,
 };
+
+/** ImageKit delivers a 1440px, quality-80 copy (~160 KB; WebP/AVIF where the browser accepts it). */
+const topicCover = (file: string, alt: string): BlogCover => ({
+  src: `https://ik.imagekit.io/jxydeskzlm/${file}?tr=w-1440,q-80`,
+  alt,
+  width: 1440,
+  height: 960,
+});
+
+/** Topic covers from docs/BLOG.md. Illustrative generated scenes, not real venues or OrderNFlow screens. */
+const covers = {
+  qrOrdering: topicCover(
+    "AaJzYOnDc940dTL1YdbPjA-AaJzYOnD_GqNdZ8N82-whg.jpg",
+    "Illustrative café scene: a guest orders on her phone at a table with a small QR stand while a smiling server waits with a tablet",
+  ),
+  kitchenDisplay: topicCover(
+    "AaJzYOwEgJmzsVDd98GZoQ-AaJzYOwE2Npmirg2Tbpktg.jpg",
+    "Illustrative kitchen scene: a chef checks a tablet on a stand at the pass while plated dishes wait under copper lamps",
+  ),
+  softwareCost: topicCover(
+    "AaJzYO6mTbq91HrdfNMPLw-AaJzYO6mdqqx3A-HEX_iag.jpg",
+    "Illustrative scene: a café owner reviews figures on a laptop at the counter after closing, with a coffee and notebook",
+  ),
+  pickupCounter: topicCover(
+    "AaJzYPFQPmzT3GyyW3uBiA-AaJzYPFQU1f-1t_dMq_iLw.jpg",
+    "Illustrative scene: a food truck cook hands a paper bag order to a customer at golden hour while others queue",
+  ),
+  menuAdvice: topicCover(
+    "AaJzYPQnOe55Hh9XyVF51g-AaJzYPQnohgKsV4dQaJ__g.jpg",
+    "Illustrative restaurant scene: a server talks two guests through the menu at a wooden table",
+  ),
+};
+
+export function coverForPost(post: BlogPost): BlogCover {
+  return post.cover ?? blogCover;
+}
 
 export const blogPosts: BlogPost[] = [
   {
     slug: "tableside-ordering-qr-and-waiters",
+    cover: covers.qrOrdering,
     publishedAt: ORIGINAL_PUBLISHED_AT,
     updatedAt: BLOG_UPDATED_AT,
     seoTitle: "Tableside Ordering: QR Codes and Waiter Phones in One KDS",
@@ -73,6 +116,7 @@ export const blogPosts: BlogPost[] = [
   },
   {
     slug: "allergen-information-digital-menus",
+    cover: covers.menuAdvice,
     publishedAt: ORIGINAL_PUBLISHED_AT,
     updatedAt: BLOG_UPDATED_AT,
     seoTitle: "Allergen Information on Digital and QR Menus: A Workflow",
@@ -105,6 +149,7 @@ export const blogPosts: BlogPost[] = [
   },
   {
     slug: "qr-ordering-bars-food-trucks-hotels",
+    cover: covers.pickupCounter,
     publishedAt: ORIGINAL_PUBLISHED_AT,
     updatedAt: BLOG_UPDATED_AT,
     seoTitle: "QR Ordering for Bars, Food Trucks and Hotels: Setup Guide",
@@ -136,6 +181,7 @@ export const blogPosts: BlogPost[] = [
   },
   {
     slug: "tablet-kitchen-display-setup",
+    cover: covers.kitchenDisplay,
     publishedAt: ORIGINAL_PUBLISHED_AT,
     updatedAt: BLOG_UPDATED_AT,
     seoTitle: "Kitchen Display System on a Tablet: KDS Setup Checklist",
@@ -168,6 +214,7 @@ export const blogPosts: BlogPost[] = [
   },
   {
     slug: "qr-ordering-vs-restaurant-pos",
+    cover: covers.softwareCost,
     publishedAt: ORIGINAL_PUBLISHED_AT,
     updatedAt: BLOG_UPDATED_AT,
     seoTitle: "QR Ordering vs Restaurant POS: What a Small Café Needs",
@@ -199,6 +246,7 @@ export const blogPosts: BlogPost[] = [
   },
   {
     slug: "restaurant-qr-ordering-cost",
+    cover: covers.softwareCost,
     publishedAt: ORIGINAL_PUBLISHED_AT,
     updatedAt: BLOG_UPDATED_AT,
     seoTitle: "QR Ordering Cost for Restaurants: Fees, Commission and Hardware",
@@ -230,6 +278,7 @@ export const blogPosts: BlogPost[] = [
   },
   {
     slug: "choose-qr-ordering-software",
+    cover: covers.softwareCost,
     publishedAt: ORIGINAL_PUBLISHED_AT,
     updatedAt: BLOG_UPDATED_AT,
     seoTitle: "How to Choose QR Ordering Software: A Buyer’s Checklist",
@@ -262,6 +311,7 @@ export const blogPosts: BlogPost[] = [
   },
   {
     slug: "how-to-get-guests-to-use-qr-ordering",
+    cover: covers.qrOrdering,
     publishedAt: ORIGINAL_PUBLISHED_AT,
     updatedAt: BLOG_UPDATED_AT,
     seoTitle: "How to Get Guests to Use QR Code Ordering at the Table",
@@ -293,6 +343,7 @@ export const blogPosts: BlogPost[] = [
   },
   {
     slug: "qr-ordering-rollout-mistakes",
+    cover: covers.qrOrdering,
     publishedAt: ORIGINAL_PUBLISHED_AT,
     updatedAt: BLOG_UPDATED_AT,
     seoTitle: "5 QR Ordering Rollout Mistakes and How to Avoid Them",
@@ -317,6 +368,7 @@ export const blogPosts: BlogPost[] = [
   },
   {
     slug: "gloriafood-alternative-zero-commission-qr-pos",
+    cover: covers.softwareCost,
     publishedAt: NEW_POSTS_PUBLISHED_AT,
     updatedAt: NEW_POSTS_PUBLISHED_AT,
     seoTitle: "GloriaFood Alternative: Zero-Commission QR Ordering and KDS",
@@ -354,6 +406,7 @@ export const blogPosts: BlogPost[] = [
   },
   {
     slug: "toast-square-foodics-alternative-browser-pos",
+    cover: covers.softwareCost,
     publishedAt: NEW_POSTS_PUBLISHED_AT,
     updatedAt: NEW_POSTS_PUBLISHED_AT,
     seoTitle: "Toast, Square or Foodics Alternative: Is a Browser POS Enough?",
@@ -391,6 +444,7 @@ export const blogPosts: BlogPost[] = [
   },
   {
     slug: "dubai-uae-restaurant-vat-service-charge-pos",
+    cover: covers.menuAdvice,
     publishedAt: NEW_POSTS_PUBLISHED_AT,
     updatedAt: NEW_POSTS_PUBLISHED_AT,
     seoTitle: "Dubai and UAE Restaurant VAT, Service Charge and Municipality Fee",
@@ -429,6 +483,7 @@ export const blogPosts: BlogPost[] = [
   },
   {
     slug: "uk-eu-restaurant-allergen-vat-qr-menu",
+    cover: covers.menuAdvice,
     publishedAt: NEW_POSTS_PUBLISHED_AT,
     updatedAt: NEW_POSTS_PUBLISHED_AT,
     seoTitle: "UK and EU Restaurant QR Menus: Allergens and VAT Done Right",

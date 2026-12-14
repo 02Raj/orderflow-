@@ -1,13 +1,13 @@
 import type { Metadata } from "next";
+import Image from "next/image";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { blogCover, blogPath, blogPosts, findBlogPost } from "@/lib/blog";
+import { coverForPost, blogPath, blogPosts, findBlogPost } from "@/lib/blog";
 import { SITE_URL } from "@/lib/site";
 
 type ArticleParams = { params: Promise<{ slug: string }> };
 
 const author = { "@type": "Organization", "@id": `${SITE_URL}/#organization`, name: "OrderNFlow", url: `${SITE_URL}/` };
-const socialImage = { url: blogCover.src, width: 1440, height: 960, alt: blogCover.alt };
 const signupHref = `${(process.env.NEXT_PUBLIC_APP_URL ?? "").replace(/\/$/, "")}/signup`;
 const dateLabel = (iso: string) =>
   new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
@@ -24,6 +24,8 @@ export async function generateMetadata({ params }: ArticleParams): Promise<Metad
   const { description } = post;
   const title = post.seoTitle ?? post.title;
   const canonical = `${SITE_URL}${blogPath(post.slug)}`;
+  const cover = coverForPost(post);
+  const socialImage = { url: cover.src, width: cover.width, height: cover.height, alt: cover.alt };
   return {
     title: `${title} | OrderNFlow`,
     description,
@@ -41,6 +43,7 @@ export default async function ArticlePage({ params }: ArticleParams) {
   const post = findBlogPost((await params).slug);
   if (!post) notFound();
   const canonical = `${SITE_URL}${blogPath(post.slug)}`;
+  const cover = coverForPost(post);
   const related = post.related.flatMap((slug) => {
     const guide = findBlogPost(slug);
     return guide ? [guide] : [];
@@ -65,7 +68,7 @@ export default async function ArticlePage({ params }: ArticleParams) {
         keywords: post.keywords.join(", "),
         datePublished: post.publishedAt,
         dateModified: post.updatedAt,
-        image: socialImage.url,
+        image: cover.src,
         inLanguage: "en",
         author,
         publisher: author,
@@ -108,6 +111,20 @@ export default async function ArticlePage({ params }: ArticleParams) {
             </span>
           </p>
         </header>
+
+        {post.cover && (
+          <Image
+            src={cover.src}
+            alt={cover.alt}
+            width={cover.width}
+            height={cover.height}
+            sizes="(min-width: 1152px) 1152px, 100vw"
+            loading="eager"
+            fetchPriority="high"
+            unoptimized
+            className="mt-8 aspect-[3/2] w-full rounded-2xl object-cover object-[center_25%] sm:aspect-[2/1] lg:aspect-[16/7]"
+          />
+        )}
 
         <section aria-labelledby="quick-answer" className="mt-8 max-w-3xl rounded-xl border border-[var(--rule)] border-l-4 border-l-[var(--chili)] bg-[var(--ticket)] p-5 sm:mt-10 sm:p-6">
           <h2 id="quick-answer" className="text-xs font-semibold uppercase tracking-[0.13em] text-[var(--chili-dark)]">Quick answer</h2>

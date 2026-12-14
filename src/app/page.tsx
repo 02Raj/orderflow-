@@ -526,14 +526,14 @@ export default function HomePage() {
             ))}
           </ol>
           <figure className="mt-8 overflow-hidden rounded-[1.75rem] border border-[var(--rule)] bg-[var(--board)] text-[var(--ticket)] shadow-[var(--shadow)]">
-            <div className="relative aspect-[4/3] sm:aspect-[16/9]">
+            <div className="relative aspect-[4/3] sm:aspect-[2/1] lg:aspect-[21/9]">
               <Image
                 fill
                 src="https://ik.imagekit.io/jxydeskzlm/table-to-kitchen.webp"
                 alt="Illustrative café scene: a server carries a dish while a chef checks a tablet at the kitchen pass"
                 sizes="(min-width: 1280px) 1216px, 100vw"
                 unoptimized
-                className="object-cover object-[60%_center] sm:object-center"
+                className="object-cover object-[60%_center] sm:object-[center_30%]"
               />
             </div>
             <figcaption className="flex flex-col gap-4 px-6 py-6 sm:flex-row sm:items-center sm:justify-between sm:px-8">

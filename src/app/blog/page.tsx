@@ -1,14 +1,15 @@
 import type { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
-import { BLOG_UPDATED_AT, blogCover, blogPath, blogPosts } from "@/lib/blog";
+import { BLOG_UPDATED_AT, coverForPost, blogPath, blogPosts } from "@/lib/blog";
 import { SITE_URL } from "@/lib/site";
 
 const title = "Restaurant Ordering & Kitchen Guides | OrderNFlow Blog";
 const description =
   "Practical guides for restaurants and cafés in the US, UK, UAE, Europe, Canada and Australia on QR ordering, kitchen displays, VAT, allergens and choosing a POS.";
 const canonical = `${SITE_URL}/blog`;
-const image = { url: blogCover.src, width: 1440, height: 960, alt: blogCover.alt };
+const indexCover = coverForPost(blogPosts[0]);
+const image = { url: indexCover.src, width: indexCover.width, height: indexCover.height, alt: indexCover.alt };
 
 export const metadata: Metadata = {
   title,
@@ -42,6 +43,7 @@ const structuredData = {
 
 export default function BlogPage() {
   const [featured, ...guides] = blogPosts;
+  const featuredCover = coverForPost(featured);
   return (
     <main className="mx-auto max-w-6xl px-5 pb-16 sm:px-8 sm:pb-24">
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData).replace(/</g, "\\u003c") }} />
@@ -59,7 +61,7 @@ export default function BlogPage() {
 
       <article className="grid overflow-hidden rounded-2xl bg-[var(--board)] text-[var(--ticket)] md:grid-cols-[1.1fr_0.9fr]">
         <div className="relative aspect-[16/10] md:aspect-auto md:min-h-[22rem]">
-          <Image fill src={blogCover.src} alt={blogCover.alt} loading="eager" fetchPriority="high" unoptimized
+          <Image fill src={featuredCover.src} alt={featuredCover.alt} loading="eager" fetchPriority="high" unoptimized
             sizes="(min-width: 1152px) 600px, (min-width: 768px) 53vw, 100vw" className="object-cover object-center" />
         </div>
         <div className="flex flex-col items-start justify-center p-6 sm:p-10">

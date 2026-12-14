@@ -69,6 +69,10 @@ Copy `.env.example` to `.env.local` and configure as needed:
 
 Set `IMAGEKIT_PRIVATE_KEY` in the server environment, then open **Menu → dish → Upload photo**. The browser compresses photos to at most 300 KB before upload. ImageKit returns the delivery URL used by both the table QR and pickup menus. Server uploads use the private key alone. Supabase Storage remains available with `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` and the existing bucket settings.
 
+### Blog images
+
+Give each new article a cover that matches its subject, including its share preview. The image themes, style and publishing checklist are in [docs/BLOG.md](docs/BLOG.md).
+
 ### Email & Platform Admin (Optional)
 
 All public contact links and app email senders use `hello@ordernflow.com`.
