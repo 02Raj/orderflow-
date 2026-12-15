@@ -12,34 +12,24 @@ import { ServicePreview } from "@/components/service-preview";
 import { BILLING_INTERVALS, BILLING_PRICES, YEARLY_SAVINGS } from "@/lib/billing-prices";
 import { blogPath, blogPosts } from "@/lib/blog";
 import { PAYMENTS_ENABLED } from "@/lib/payments";
+import { restaurantLanguageAlternates, restaurantMarketPath, restaurantMarkets, servedCountries } from "@/lib/restaurant-markets";
 import { MAIL, SITE_URL } from "@/lib/site";
 
-const title = "OrderNFlow | Serve every order on time — QR Ordering & Browser KDS";
+const title = "QR Table Ordering & Kitchen Display | OrderNFlow";
 const APP_ORIGIN = (process.env.NEXT_PUBLIC_APP_URL ?? "").replace(/\/$/, "");
 const loginHref = `${APP_ORIGIN}/login`;
 const signupHref = `${APP_ORIGIN}/signup`;
 const description =
-  "QR ordering, a live kitchen display, split bills, tips and tax-ready receipts for cafés, pubs and restaurants in the US, UK, Europe, Canada, Australia and the UAE. Any browser, 0% commission.";
-
-const keywords = [
-  "browser restaurant POS",
-  "QR code table ordering",
-  "kitchen display system KDS",
-  "zero commission restaurant ordering",
-  "GloriaFood alternative",
-  "Toast alternative",
-  "Foodics alternative",
-  "restaurant POS UK",
-  "restaurant POS Dubai",
-];
+  "Take QR table, waiter and pickup orders on one live kitchen display. Browser-based restaurant software, 0% order commission and a 45-day free trial.";
+const canonical = `${SITE_URL}/`;
+const socialImage = { url: "/ordernflow-logo.jpg", alt: "OrderNFlow" };
 
 export const metadata: Metadata = {
   title,
   description,
-  keywords,
-  alternates: { canonical: SITE_URL },
-  openGraph: { title, description, url: SITE_URL, type: "website", siteName: "OrderNFlow" },
-  twitter: { card: "summary_large_image", title, description },
+  alternates: { canonical, languages: restaurantLanguageAlternates },
+  openGraph: { title, description, url: canonical, type: "website", siteName: "OrderNFlow", images: [socialImage] },
+  twitter: { card: "summary_large_image", title, description, images: [socialImage] },
 };
 
 const featureList = [
@@ -328,7 +318,15 @@ const siteSchema = {
   "@context": "https://schema.org",
   "@graph": [
     { "@type": "WebSite", "@id": `${SITE_URL}/#website`, name: "OrderNFlow", url: `${SITE_URL}/`, publisher: { "@id": `${SITE_URL}/#organization` } },
-    { "@type": "Organization", "@id": `${SITE_URL}/#organization`, name: "OrderNFlow", url: `${SITE_URL}/`, logo: `${SITE_URL}/icon-512.png` },
+    {
+      "@type": "Organization",
+      "@id": `${SITE_URL}/#organization`,
+      name: "OrderNFlow",
+      url: `${SITE_URL}/`,
+      logo: `${SITE_URL}/icon-512.png`,
+      email: MAIL.hello,
+      areaServed: servedCountries.map((name) => ({ "@type": "Country", name })),
+    },
     {
       "@type": "SoftwareApplication",
       "@id": `${SITE_URL}/#software`,
@@ -338,6 +336,8 @@ const siteSchema = {
       applicationCategory: "BusinessApplication",
       applicationSubCategory: "Restaurant POS",
       operatingSystem: "Web browser",
+      inLanguage: "en",
+      areaServed: servedCountries.map((name) => ({ "@type": "Country", name })),
       publisher: { "@id": `${SITE_URL}/#organization` },
       featureList,
       offers: BILLING_INTERVALS.map((interval) => ({
@@ -474,7 +474,7 @@ export default function HomePage() {
               <div>
                 <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[var(--chili-dark)]">Built for hospitality everywhere</p>
                 <h2 id="global-heading" className="display mt-2 text-3xl tracking-tight sm:text-4xl">
-                  From London gastro-pubs to Dubai terrace cafés.
+                  Menus, orders and bills in your local currency
                 </h2>
               </div>
               <ul className="flex flex-wrap gap-2" aria-label="Example venues">
@@ -492,7 +492,13 @@ export default function HomePage() {
               </ul>
             </div>
 
-            <div className="mt-10 grid gap-px overflow-hidden rounded-2xl border border-[var(--rule)] bg-[var(--rule)] sm:grid-cols-2 lg:grid-cols-4">
+            <nav aria-label="Restaurant ordering by region" className="mt-6 flex flex-wrap gap-x-6 gap-y-3 text-sm font-semibold text-[var(--chili-dark)] underline underline-offset-4">
+              {restaurantMarkets.map(({ slug, label }) => (
+                <Link key={slug} href={restaurantMarketPath(slug)}>QR ordering for {label} restaurants</Link>
+              ))}
+            </nav>
+
+            <div className="mt-8 grid gap-px overflow-hidden rounded-2xl border border-[var(--rule)] bg-[var(--rule)] sm:grid-cols-2 lg:grid-cols-4">
               {globalCapabilities.map((c) => (
                 <div key={c.title} className="bg-[var(--ticket)] p-6">
                   <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--paper-2)] text-[var(--chili-dark)]">

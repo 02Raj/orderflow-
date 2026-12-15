@@ -3,6 +3,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { coverForPost, blogPath, blogPosts, findBlogPost } from "@/lib/blog";
+import { restaurantMarketPath, restaurantMarkets } from "@/lib/restaurant-markets";
 import { SITE_URL } from "@/lib/site";
 
 type ArticleParams = { params: Promise<{ slug: string }> };
@@ -44,6 +45,7 @@ export default async function ArticlePage({ params }: ArticleParams) {
   if (!post) notFound();
   const canonical = `${SITE_URL}${blogPath(post.slug)}`;
   const cover = coverForPost(post);
+  const restaurantMarket = restaurantMarkets.find(({ guideSlug }) => guideSlug === post.slug);
   const related = post.related.flatMap((slug) => {
     const guide = findBlogPost(slug);
     return guide ? [guide] : [];
@@ -185,6 +187,14 @@ export default async function ArticlePage({ params }: ArticleParams) {
                 <Link href={signupHref} className="btn border border-[var(--ticket)]">Start 45-day free trial</Link>
               </div>
               <p className="mt-4 text-sm">
+                {restaurantMarket && (
+                  <>
+                    <Link href={restaurantMarketPath(restaurantMarket.slug)} className="underline underline-offset-4">
+                      QR ordering for {restaurantMarket.label} restaurants
+                    </Link>
+                    {" · "}
+                  </>
+                )}
                 <Link href="/#compare" className="underline underline-offset-4">Compare with Toast, Square, Foodics and GloriaFood</Link>
                 {" · "}
                 <Link href="/#pricing" className="underline underline-offset-4">View pricing</Link>

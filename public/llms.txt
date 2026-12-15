@@ -11,7 +11,7 @@
 
 ## Regions
 
-Built for the United States, United Kingdom, United Arab Emirates (Dubai), Europe, Australia, Canada and India. Signup presets for 30+ countries set currency, timezone and VAT, GST or sales tax (inclusive or exclusive).
+Built for English-speaking hospitality markets: the United States, United Kingdom, United Arab Emirates (Dubai and Abu Dhabi), Saudi Arabia, Qatar, Bahrain, Kuwait, Oman, Canada, Australia, New Zealand and Ireland, plus Europe and India. Signup presets for 30+ countries set currency, timezone and VAT, GST or sales tax (inclusive or exclusive). Guest ordering screens are available in English, Arabic, French and Spanish.
 
 ## Key features
 
@@ -35,6 +35,12 @@ OrderNFlow is not a certified fiscal till. In countries that require one or requ
 ## Links
 
 - [Home](https://www.ordernflow.com/): product overview, comparison and FAQ
+- [Dubai and UAE restaurant ordering](https://www.ordernflow.com/restaurants/uae): AED QR menus, VAT settings, service charges and setup
+- [US restaurant ordering](https://www.ordernflow.com/restaurants/us): QR table ordering, direct pickup, sales tax settings and split checks
+- [UK restaurant ordering](https://www.ordernflow.com/restaurants/uk): GBP menus with VAT-inclusive prices, the 14 allergens per dish, service charge and table tabs
+- [Canada restaurant ordering](https://www.ordernflow.com/restaurants/canada): CAD menus, GST/HST/PST/QST by province, English or French guest screens, pickup and tips
+- [Australia restaurant ordering](https://www.ordernflow.com/restaurants/australia): AUD menus with GST-inclusive prices, ABN on receipts, table and pickup ordering
+- [Saudi Arabia, Qatar and Gulf restaurant ordering](https://www.ordernflow.com/restaurants/gulf): SAR, QAR, BHD, KWD and OMR menus, English or Arabic guest screens; Saudi venues issue ZATCA e-invoices from a certified system
 - [Live demo](https://www.ordernflow.com/demo): try guest ordering and the kitchen display without signing up
 - [Pricing](https://www.ordernflow.com/#pricing): monthly and yearly plans
 - [Compare](https://www.ordernflow.com/#compare): OrderNFlow vs Toast, Square, SumUp, Lightspeed, Foodics and GloriaFood
