@@ -45,5 +45,6 @@ OrderNFlow is not a certified fiscal till. In countries that require one or requ
 - [Pricing](https://www.ordernflow.com/#pricing): monthly and yearly plans
 - [Compare](https://www.ordernflow.com/#compare): OrderNFlow vs Toast, Square, SumUp, Lightspeed, Foodics and GloriaFood
 - [Blog](https://www.ordernflow.com/blog): restaurant ordering, kitchen display, tax and allergen guides
+- [Dubai café and small restaurant problems](https://www.ordernflow.com/blog/dubai-cafe-small-restaurant-problems-ordering-system): delivery app commissions, lunch rushes, Arabic guests, VAT bills and split bills, with fixes
 - [Help](https://www.ordernflow.com/help): setup and service help
 - [Security](https://www.ordernflow.com/security), [Privacy](https://www.ordernflow.com/privacy), [DPA](https://www.ordernflow.com/dpa)

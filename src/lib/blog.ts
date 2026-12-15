@@ -35,7 +35,9 @@ export type BlogPost = {
 /** Earliest date the original guides are known to be live. */
 const ORIGINAL_PUBLISHED_AT = "2026-12-06";
 const NEW_POSTS_PUBLISHED_AT = "2026-12-07";
-export const BLOG_UPDATED_AT = "2026-12-07";
+const GUIDES_UPDATED_AT = "2026-12-07";
+const DUBAI_OWNER_GUIDE_PUBLISHED_AT = "2026-12-15";
+export const BLOG_UPDATED_AT = "2026-12-15";
 
 export const blogCover = {
   src: "https://ik.imagekit.io/jxydeskzlm/cafe-before-service.webp",
@@ -85,7 +87,7 @@ export const blogPosts: BlogPost[] = [
     slug: "tableside-ordering-qr-and-waiters",
     cover: covers.qrOrdering,
     publishedAt: ORIGINAL_PUBLISHED_AT,
-    updatedAt: BLOG_UPDATED_AT,
+    updatedAt: GUIDES_UPDATED_AT,
     seoTitle: "Tableside Ordering: QR Codes and Waiter Phones in One KDS",
     title: "Tableside ordering with QR codes and waiter phones",
     description: "How restaurants combine QR code table ordering with waiter phone ordering and send both to one kitchen display system, from the first test to a full floor.",
@@ -118,7 +120,7 @@ export const blogPosts: BlogPost[] = [
     slug: "allergen-information-digital-menus",
     cover: covers.menuAdvice,
     publishedAt: ORIGINAL_PUBLISHED_AT,
-    updatedAt: BLOG_UPDATED_AT,
+    updatedAt: GUIDES_UPDATED_AT,
     seoTitle: "Allergen Information on Digital and QR Menus: A Workflow",
     title: "How to show allergen information on a digital menu",
     description: "Show the 14 regulated allergens on a digital or QR menu, keep recipe and supplier records current, and alert the kitchen when a guest flags an allergy.",
@@ -151,7 +153,7 @@ export const blogPosts: BlogPost[] = [
     slug: "qr-ordering-bars-food-trucks-hotels",
     cover: covers.pickupCounter,
     publishedAt: ORIGINAL_PUBLISHED_AT,
-    updatedAt: BLOG_UPDATED_AT,
+    updatedAt: GUIDES_UPDATED_AT,
     seoTitle: "QR Ordering for Bars, Food Trucks and Hotels: Setup Guide",
     title: "QR ordering for bars, food trucks and hotels",
     description: "Where to place QR codes and how to route orders for bar tables, food truck queues and hotel lobby cafés, using table labels, pickup numbers and kitchen tickets.",
@@ -183,7 +185,7 @@ export const blogPosts: BlogPost[] = [
     slug: "tablet-kitchen-display-setup",
     cover: covers.kitchenDisplay,
     publishedAt: ORIGINAL_PUBLISHED_AT,
-    updatedAt: BLOG_UPDATED_AT,
+    updatedAt: GUIDES_UPDATED_AT,
     seoTitle: "Kitchen Display System on a Tablet: KDS Setup Checklist",
     title: "Set up a kitchen display on a spare tablet",
     description: "Turn a spare iPad or Android tablet into a browser kitchen display system (KDS). Test sound, stations, reconnects and ticket handoff before service.",
@@ -216,7 +218,7 @@ export const blogPosts: BlogPost[] = [
     slug: "qr-ordering-vs-restaurant-pos",
     cover: covers.softwareCost,
     publishedAt: ORIGINAL_PUBLISHED_AT,
-    updatedAt: BLOG_UPDATED_AT,
+    updatedAt: GUIDES_UPDATED_AT,
     seoTitle: "QR Ordering vs Restaurant POS: What a Small Café Needs",
     title: "QR ordering vs a restaurant POS for small cafés",
     description: "QR ordering system or full restaurant POS? Compare kitchen tickets, payments, receipts and double entry to choose the right setup for a small café.",
@@ -248,7 +250,7 @@ export const blogPosts: BlogPost[] = [
     slug: "restaurant-qr-ordering-cost",
     cover: covers.softwareCost,
     publishedAt: ORIGINAL_PUBLISHED_AT,
-    updatedAt: BLOG_UPDATED_AT,
+    updatedAt: GUIDES_UPDATED_AT,
     seoTitle: "QR Ordering Cost for Restaurants: Fees, Commission and Hardware",
     title: "How to calculate the cost of restaurant QR ordering",
     description: "Work out the real monthly cost of restaurant QR ordering: subscription, per-order commission, card processing, hardware and staff time, with worked examples.",
@@ -280,7 +282,7 @@ export const blogPosts: BlogPost[] = [
     slug: "choose-qr-ordering-software",
     cover: covers.softwareCost,
     publishedAt: ORIGINAL_PUBLISHED_AT,
-    updatedAt: BLOG_UPDATED_AT,
+    updatedAt: GUIDES_UPDATED_AT,
     seoTitle: "How to Choose QR Ordering Software: A Buyer’s Checklist",
     title: "A restaurant buyer’s checklist for QR ordering software",
     description: "A practical buyer's checklist for restaurant QR ordering software: test modifiers, kitchen screens, guest languages, outages, split bills and payments.",
@@ -313,7 +315,7 @@ export const blogPosts: BlogPost[] = [
     slug: "how-to-get-guests-to-use-qr-ordering",
     cover: covers.qrOrdering,
     publishedAt: ORIGINAL_PUBLISHED_AT,
-    updatedAt: BLOG_UPDATED_AT,
+    updatedAt: GUIDES_UPDATED_AT,
     seoTitle: "How to Get Guests to Use QR Code Ordering at the Table",
     title: "How to get more guests to use table QR ordering",
     description: "Increase QR ordering adoption: where to place table codes, what staff should say, and which numbers to track during a café or restaurant pilot.",
@@ -345,7 +347,7 @@ export const blogPosts: BlogPost[] = [
     slug: "qr-ordering-rollout-mistakes",
     cover: covers.qrOrdering,
     publishedAt: ORIGINAL_PUBLISHED_AT,
-    updatedAt: BLOG_UPDATED_AT,
+    updatedAt: GUIDES_UPDATED_AT,
     seoTitle: "5 QR Ordering Rollout Mistakes and How to Avoid Them",
     title: "Five QR ordering rollout mistakes restaurants can prevent",
     description: "Avoid five common QR ordering rollout mistakes: unchecked table codes, unowned tickets, stale menus, unclear payment instructions and no outage plan.",
@@ -527,6 +529,126 @@ export const blogPosts: BlogPost[] = [
       { label: "Food Standards Agency guidance on allergen information", url: "https://www.gov.uk/government/publications/allergen-information-for-non-prepacked-foods-best-practice" },
       { label: "HMRC VAT Notice 709/1: catering and takeaway food", url: "https://www.gov.uk/guidance/catering-takeaway-food-and-vat-notice-7091" },
       { label: "Regulation (EU) No 1169/2011 on food information to consumers", url: "https://eur-lex.europa.eu/eli/reg/2011/1169/oj" },
+    ],
+  },
+  {
+    slug: "dubai-cafe-small-restaurant-problems-ordering-system",
+    cover: covers.qrOrdering,
+    publishedAt: DUBAI_OWNER_GUIDE_PUBLISHED_AT,
+    updatedAt: DUBAI_OWNER_GUIDE_PUBLISHED_AT,
+    seoTitle: "Dubai Café and Small Restaurant Problems, and How to Fix Them",
+    title: "Running a café or small restaurant in Dubai: 7 everyday problems and how to fix them",
+    description: "Delivery app commissions, lunch rushes, VAT bills, Arabic-speaking guests and split bills: practical fixes for Dubai and UAE café and small restaurant owners.",
+    keywords: [
+      "Dubai café owner",
+      "small restaurant Dubai",
+      "Talabat commission alternative",
+      "QR ordering Dubai",
+      "restaurant POS UAE",
+      "direct ordering Dubai restaurant",
+      "Arabic QR menu",
+      "café ordering system UAE",
+    ],
+    quickAnswer: "Small cafés and restaurants in Dubai most often lose money to delivery app commissions, slow ordering at peak times, short staff and bill mistakes. The fixes are direct pickup ordering for regulars, QR ordering at tables, one kitchen screen for every order, VAT-inclusive AED pricing and bills that split cleanly.",
+    faqs: [
+      {
+        q: "How much commission do delivery apps take from restaurants in Dubai?",
+        a: "Rates are negotiated per restaurant and aren’t published. Dubai restaurant owners told The National and Khaleej Times in 2020 that aggregators took about 25 to 35% of each order. Check your own contract and compare it with your margin per dish.",
+      },
+      {
+        q: "Should a small Dubai café leave Talabat or Deliveroo?",
+        a: "Usually not. Delivery apps bring new customers you wouldn’t reach otherwise. A common approach is to stay listed for discovery and give regulars a direct pickup link, so repeat orders don’t pay commission.",
+      },
+      {
+        q: "Do UAE guests use QR code menus?",
+        a: "Yes, QR menus are common in Dubai cafés and restaurants. Some guests still prefer to order from a person, so keep staff available and let waiters take orders on a phone into the same kitchen screen.",
+      },
+      {
+        q: "Can guests see the menu in Arabic?",
+        a: "OrderNFlow guest screens are available in English and Arabic (right to left), plus French and Spanish. Dish names and descriptions appear as you type them, so you can write them in both English and Arabic.",
+      },
+      {
+        q: "Does OrderNFlow take a commission on orders?",
+        a: "No. OrderNFlow is US$29 per location per month or US$290 per year, with a 45-day free trial and no card needed. Your own card terminal fees still apply.",
+      },
+    ],
+    category: "Running a venue",
+    intro: "Dubai has well over ten thousand restaurants and cafés, and a small independent venue competes with chains, hotel outlets and delivery-only kitchens on the same street. Rent and staff costs are high, so every lost order and every slow table hurts. These are the seven problems owners raise most often, what people usually try, and how to fix each one, with or without new software.",
+    sections: [
+      {
+        title: "1. Delivery app commissions eat the margin",
+        paragraphs: [
+          "Talabat, Deliveroo, Careem and Noon bring customers, but each order carries a commission. In 2020, Dubai restaurant owners reported paying aggregators about 25 to 35% per order, and today’s rates are still negotiated privately. On a dish with a 30% margin, that can leave almost nothing.",
+          "What owners usually try: raising prices on the app, running their own delivery, or taking orders over WhatsApp and the phone. App price rises can cost ranking, own delivery needs riders and insurance, and WhatsApp orders are easy to miss during a rush.",
+          "The fix: stay on the apps for discovery, then move repeat customers to direct pickup. Put a pickup link on your Instagram bio, Google Business Profile and takeaway bags. In OrderNFlow, pickup orders land on the same kitchen screen as table orders, a counter screen shows guests when their order is ready, and you pay no commission on them.",
+        ],
+      },
+      {
+        title: "2. The lunch rush is slower than it should be",
+        paragraphs: [
+          "Office areas such as Business Bay, DIFC and JLT get most of their trade in a short lunch window. If guests wait five minutes to order and five more to pay, tables don’t turn and walk-ins leave.",
+          "What owners usually try: more staff at peak times, or a counter-order model. Extra staff cost visas, housing and salary all month, and counter queues push people away when the line is out the door.",
+          "The fix: let guests order and ask for the bill from a QR code on the table while staff focus on food and service. With OrderNFlow, each table has its own QR code, the order goes straight to the kitchen screen, and a request-bill button tells staff a table is ready to pay.",
+        ],
+      },
+      {
+        title: "3. Orders get lost between the floor and the kitchen",
+        paragraphs: [
+          "Paper tickets fall off the rail, waiters forget a modifier, and a WhatsApp order never reaches the kitchen. In a small venue, one remade dish can wipe out the profit on the table.",
+          "What owners usually try: a printed ticket system, or a large POS with kitchen printers. Paper doesn’t show what’s late, and big POS setups often need their own hardware and a contract.",
+          "The fix: one kitchen display for every order type. OrderNFlow shows table QR, waiter and pickup orders on one live screen on any tablet or laptop, with stations, all-day counts, sound alerts and modifiers on every ticket.",
+        ],
+      },
+      {
+        title: "4. Guests speak many languages",
+        paragraphs: [
+          "Dubai’s guests come from all over the world, and many read Arabic more comfortably than English. A menu only in English slows ordering and causes mistakes with allergies and add-ons.",
+          "What owners usually try: printing menus in two languages and reprinting every price change, or relying on staff who speak several languages.",
+          "The fix: a digital menu that changes the moment you edit it. OrderNFlow’s guest screens are available in English and Arabic (right to left), and you can write dish names and descriptions in both. Guests can add allergy notes, which show as an alert on the kitchen ticket.",
+        ],
+      },
+      {
+        title: "5. Bills with VAT, service charge and fees confuse guests",
+        paragraphs: [
+          "UAE menu prices shown to consumers should include 5% VAT, and some outlets also add a service charge or a municipality fee. Hand-written bills and basic tills get these lines wrong, and guests notice.",
+          "The fix: set the currency to AED with VAT-inclusive pricing, add your TRN as the tax number, and add a service charge or municipality fee only if your outlet applies them. OrderNFlow prints each charge as its own line under a TAX INVOICE heading. Our UAE VAT guide covers the setup in detail; confirm your case with your tax agent.",
+        ],
+      },
+      {
+        title: "6. Splitting the bill takes too long",
+        paragraphs: [
+          "Groups of friends and colleagues often want to pay separately, by card or cash, sometimes with a tip. Working it out on a calculator at the table slows the evening and leads to mistakes.",
+          "The fix: split the table bill equally or by item, take part-payments and add a tip of 10, 15, 18 or 20% or a custom amount. Guests still pay on your existing card terminal or in cash, so you keep your bank rates.",
+        ],
+      },
+      {
+        title: "7. Software costs and contracts are too heavy for one location",
+        paragraphs: [
+          "Many restaurant POS systems are built for chains, with hardware bundles, setup fees and long contracts. For a single café, that can be more than the problem it solves.",
+          "What owners usually try: free QR menu generators, which show a menu but don’t send orders to the kitchen, or keeping paper and WhatsApp until the venue grows.",
+          "The fix: pick a system that runs in the browser on devices you already own, with no contract. OrderNFlow is US$29 per location per month or US$290 per year with 0% commission, and the 45-day free trial needs no card. It doesn’t include inventory, payroll or delivery-app integrations, so pair it with those tools if you need them.",
+        ],
+        checklist: [
+          "List your top three problems from last week’s service.",
+          "Work out what one delivery app order really earns after commission.",
+          "Put a direct pickup link on Instagram, Google and your takeaway bags.",
+          "Add a QR code to each table and train staff to point guests to it.",
+          "Set AED, 5% VAT-inclusive pricing and your TRN, then print a test bill.",
+          "Run one lunch service on the new setup before changing anything else.",
+        ],
+      },
+    ],
+    related: ["dubai-uae-restaurant-vat-service-charge-pos", "how-to-get-guests-to-use-qr-ordering", "restaurant-qr-ordering-cost"],
+    sources: [
+      {
+        label: "The National: Dubai restaurants say delivery apps must reduce their charges (April 2020)",
+        url: "https://www.thenationalnews.com/lifestyle/food/too-big-a-bite-dubai-restaurants-say-delivery-apps-must-reduce-their-charges-1.1009417",
+      },
+      {
+        label: "Khaleej Times: Commission rates by delivery apps proving costly to UAE restaurants (April 2020)",
+        url: "https://www.khaleejtimes.com/business/local/commission-rates-by-delivery-apps-proving-costly-to-uae-restaurants",
+      },
+      { label: "UAE Federal Tax Authority", url: "https://tax.gov.ae/en/" },
     ],
   },
 ];
