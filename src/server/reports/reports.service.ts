@@ -176,17 +176,26 @@ export class ReportsService {
     return this.zReport(user.restaurantId, input.date);
   }
 
-  /** Launch checklist progress for a new venue: menu, first order, first ticket handled by the kitchen. */
+  /**
+   * Setup progress for a new venue, used by the launch checklist and the guided tour: menu, first order,
+   * first ticket handled by the kitchen, tax number saved and team logins added.
+   */
   async setupProgress(restaurantId: string) {
-    const row = await this.db.one<{ menuItems: number; orders: number; kitchenTickets: number; servedOrders: number }>(
+    const row = await this.db.one<{
+      menuItems: number; orders: number; kitchenTickets: number; servedOrders: number; taxNumber: boolean; staffLogins: number;
+    }>(
       `select (select count(*)::int from menu_items where restaurant_id = $1 and archived_at is null) as "menuItems",
               (select count(*)::int from orders where restaurant_id = $1) as orders,
               (select count(*)::int from orders where restaurant_id = $1
                  and status in ('accepted', 'preparing', 'ready', 'served')) as "kitchenTickets",
-              (select count(*)::int from orders where restaurant_id = $1 and status = 'served') as "servedOrders"`,
+              (select count(*)::int from orders where restaurant_id = $1 and status = 'served') as "servedOrders",
+              (select coalesce(nullif(trim(tax_number), ''), '') <> '' from restaurants where id = $1) as "taxNumber",
+              (select count(*)::int from users where restaurant_id = $1 and role <> 'owner' and is_active) as "staffLogins"`,
       [restaurantId],
     );
-    return row ?? { menuItems: 0, orders: 0, kitchenTickets: 0, servedOrders: 0 };
+    return row
+      ? { ...row, taxNumber: Boolean(row.taxNumber) }
+      : { menuItems: 0, orders: 0, kitchenTickets: 0, servedOrders: 0, taxNumber: false, staffLogins: 0 };
   }
 
   /**

@@ -42,39 +42,44 @@ describe('lead helpers', () => {
     assert.ok(good <= 100);
   });
 
-  test('normalizes a provider row defensively', () => {
+  test('only normalizes a cited business and does not invent contact details', () => {
     const lead = normalizeBusiness({
-      name: ' Masala House ', business_id: 'abc', full_address: '2 Road', phone_number: '123', website: 'javascript:alert(1)',
-      rating: '4.4', review_count: 210, type: 'Indian restaurant', place_link: 'https://maps.google.com/?cid=1',
-      emails_and_contacts: { emails: ['hello@masala.example', 'careers@masala.example'] },
-    }, 'in');
+      name: ' Masala House ', source_url: 'https://masala.example/', category: 'Indian restaurant', city: 'Mumbai',
+      email: 'made-up@masala.example', rating: 5,
+    }, 'in', new Set(['https://masala.example/']));
     assert.ok(lead);
     assert.equal(lead.name, 'Masala House');
-    assert.equal(lead.placeId, 'abc');
-    assert.equal(lead.website, null, 'non-http website is dropped');
-    assert.equal(lead.email, 'hello@masala.example');
+    assert.equal(lead.placeId, 'https://masala.example/#masala house');
+    assert.equal(lead.website, null);
+    assert.equal(lead.email, null);
     assert.equal(lead.countryCode, 'IN');
-    assert.equal(lead.rating, 4.4);
-    assert.equal(normalizeBusiness({ rating: 5 }, null), null, 'rows without a name are skipped');
+    assert.equal(lead.rating, null);
+    assert.equal(normalizeBusiness({ name: 'Fake', source_url: 'https://fake.example/' }, null, new Set(['https://masala.example/'])), null);
   });
 
-  test('search sends the RapidAPI headers and email extraction flag', async () => {
-    process.env.RAPIDAPI_KEY = 'test-key';
-    let seen: { url: string; headers: Record<string, string> } | null = null;
+  test('search uses Rapid Router web citations and ignores uncited results', async () => {
+    process.env.RAPIDROUTER_API_KEY = 'test-key';
+    let seen: { url: string; headers: Record<string, string>; body: { model: string; plugins: { id: string; max_results: number }[] } } | null = null;
     const fake = (async (url: string, init: RequestInit) => {
-      seen = { url, headers: init.headers as Record<string, string> };
-      return new Response(JSON.stringify({ data: [{ name: 'Cafe One', business_id: 'x1' }, { nope: true }] }), { status: 200 });
+      seen = { url, headers: init.headers as Record<string, string>, body: JSON.parse(String(init.body)) };
+      return new Response(JSON.stringify({
+        web_search: { results_count: 1 },
+        choices: [{ message: {
+          content: JSON.stringify({ businesses: [
+            { name: 'Cafe One', source_url: 'https://cafe.example/' },
+            { name: 'Invented Cafe', source_url: 'https://invented.example/' },
+          ] }),
+          annotations: [{ type: 'url_citation', url: 'https://cafe.example/' }],
+        } }],
+      }), { status: 200 });
     }) as unknown as typeof fetch;
     const leads = await searchBusinesses({ query: 'cafes in Leeds', region: 'GB', limit: 500 }, fake);
     assert.equal(leads.length, 1);
-    const request = seen as unknown as { url: string; headers: Record<string, string> };
-    const url = new URL(request.url);
-    assert.equal(url.hostname, 'local-business-data.p.rapidapi.com');
-    assert.equal(url.searchParams.get('extract_emails_and_contacts'), 'true');
-    assert.equal(url.searchParams.get('limit'), '50', 'limit is capped');
-    assert.equal(url.searchParams.get('region'), 'gb');
-    assert.equal(request.headers['x-rapidapi-key'], 'test-key');
-    delete process.env.RAPIDAPI_KEY;
+    const request = seen as unknown as { url: string; headers: Record<string, string>; body: { model: string; plugins: { id: string; max_results: number }[] } };
+    assert.equal(request.url, 'https://rapidrouter.ai/api/v1/chat/completions');
+    assert.equal(request.headers.Authorization, 'Bearer test-key');
+    assert.deepEqual(request.body.plugins, [{ id: 'web', max_results: 10 }]);
+    delete process.env.RAPIDROUTER_API_KEY;
   });
 });
 

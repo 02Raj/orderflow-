@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 
-// Runs against e2e/mock-providers.mjs (fake RapidAPI + LLM), configured in playwright.config.ts.
+// Runs against e2e/mock-providers.mjs (fake Rapid Router web search + LLM).
 test.describe.configure({ mode: 'serial' });
 
 async function signIn(page: Page) {
@@ -33,7 +33,6 @@ test.describe('Admin outreach', () => {
     // Keys are configured, so only the sender identity is missing.
     const banner = page.locator('div').filter({ has: page.getByText('Setup needed:', { exact: true }) }).last();
     await expect(banner).toContainText('your name and postal address');
-    await expect(banner).not.toContainText('RAPIDAPI_KEY');
     await expect(banner).not.toContainText('RAPIDROUTER_API_KEY');
 
     // Sender settings open automatically while identity is missing.
@@ -43,18 +42,23 @@ test.describe('Admin outreach', () => {
     await expect(page.getByRole('status')).toHaveText('Settings saved.');
     await expect(page.getByText(/Setup needed/)).toHaveCount(0);
 
-    // Lead search through the mocked RapidAPI.
+    // Lead search through mocked Rapid Router web results.
     await page.getByPlaceholder('independent cafes in Shoreditch, London').fill('cafes in Leeds');
     await page.getByPlaceholder('gb').fill('gb');
     await page.getByRole('button', { name: 'Find leads' }).click();
-    await expect(page.getByRole('status')).toContainText('Found 3 venues (2 with email). Added 3 new');
+    await expect(page.getByRole('status')).toContainText('Found 3 venues. Added 3 new');
 
-    // Queue shows venues with email; the third is in the call-or-visit list.
-    await expect(page.getByRole('button', { name: 'Ready to email (2)' })).toBeVisible();
+    // Research results have cited sources but no guessed emails.
+    await page.getByRole('button', { name: 'No email: call or visit' }).click();
     await expect(card(page, 'Harbour Lane Cafe')).toBeVisible();
     await expect(card(page, 'Copper Pot Bistro')).toBeVisible();
-    await expect(card(page, 'Night Owl Grill')).toHaveCount(0);
-    await expect(card(page, 'Harbour Lane Cafe').getByRole('textbox').first()).toHaveValue('info@harbourlane.example');
+    await expect(card(page, 'Night Owl Grill')).toBeVisible();
+    await expect(card(page, 'Harbour Lane Cafe').getByRole('link', { name: 'Source' })).toHaveAttribute('href', 'https://harbourlane.example/');
+    await card(page, 'Harbour Lane Cafe').getByPlaceholder('Add an email').fill('info@harbourlane.example');
+    await card(page, 'Harbour Lane Cafe').getByRole('button', { name: 'Save' }).click();
+    await expect(page.getByRole('status')).toHaveText('Email updated.');
+    await page.getByRole('button', { name: 'Ready to email (1)' }).click();
+    await expect(card(page, 'Harbour Lane Cafe')).toBeVisible();
 
     // Draft the first email.
     const harbour = card(page, 'Harbour Lane Cafe');
@@ -83,7 +87,7 @@ test.describe('Admin outreach', () => {
     // Log the send: the lead leaves the queue and the counter moves.
     await harbour.getByRole('button', { name: '2. I sent it' }).click();
     await expect(page.getByRole('status')).toHaveText('Logged as sent. 1/25 today.');
-    await expect(page.getByRole('button', { name: 'Ready to email (1)' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Ready to email (0)' })).toBeVisible();
     await expect(card(page, 'Harbour Lane Cafe')).toHaveCount(0);
     await expect(page.getByText('0 this week · 0 total')).toHaveCount(0);
     await expect(page.getByText('1 this week · 1 total')).toBeVisible();
@@ -106,7 +110,7 @@ test.describe('Admin outreach', () => {
     // No-email venues land in the call-or-visit list.
     await page.getByRole('button', { name: 'No email: call or visit' }).click();
     await expect(card(page, 'Night Owl Grill')).toBeVisible();
-    await expect(card(page, 'Night Owl Grill').getByText(/No public email found/)).toBeVisible();
+    await expect(card(page, 'Night Owl Grill').getByText(/No email saved/)).toBeVisible();
 
     // Searching again never re-imports the same venues.
     await page.getByPlaceholder('independent cafes in Shoreditch, London').fill('cafes in Leeds');
@@ -118,6 +122,12 @@ test.describe('Admin outreach', () => {
 
   test('opt-out blocks the address and the daily cap is enforced', async ({ page }) => {
     await signIn(page);
+
+    await page.getByRole('button', { name: 'No email: call or visit' }).click();
+    await card(page, 'Copper Pot Bistro').getByPlaceholder('Add an email').fill('hello@copperpot.example');
+    await card(page, 'Copper Pot Bistro').getByRole('button', { name: 'Save' }).click();
+    await expect(page.getByRole('status')).toHaveText('Email updated.');
+    await page.getByRole('button', { name: 'Ready to email (1)' }).click();
 
     // Lower the cap to what was already sent today.
     await page.getByRole('button', { name: 'Edit' }).click();

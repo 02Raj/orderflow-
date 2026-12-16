@@ -499,7 +499,7 @@ export default function SettingsPage() {
             }} />
           </div>
           <div className="card p-5">
-            <h2 className="display text-2xl">Online pickup</h2>
+            <h2 id="online-pickup" className="display scroll-mt-6 text-2xl">Online pickup</h2>
             <p className="mt-2 text-sm text-[var(--ink-soft)]">Share a menu link so customers can order ahead and pay at the counter. Pickup follows your guest ordering hours.</p>
             <button type="button" className="btn btn-ink mt-3" disabled={pickupSaving} onClick={togglePickup}>
               {restaurant.pickupEnabled ? "Turn pickup orders off" : "Turn pickup orders on"}

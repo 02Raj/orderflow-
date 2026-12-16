@@ -1517,7 +1517,13 @@ describe('staff PIN switch, table status and Z-report', () => {
     const fresh = await auth.signup({
       email: 'launch@checklist.test', password: 'correct-horse', fullName: 'Lee Launch', restaurantName: 'Launch Cafe', countryCode: 'DE',
     });
-    assert.deepEqual(await reports.setupProgress(fresh.user.restaurantId), { menuItems: 0, orders: 0, kitchenTickets: 0, servedOrders: 0 });
+    assert.deepEqual(await reports.setupProgress(fresh.user.restaurantId), {
+      menuItems: 0, orders: 0, kitchenTickets: 0, servedOrders: 0, taxNumber: false, staffLogins: 0,
+    });
+    await db.query(`update restaurants set tax_number = '  ' where id = $1`, [fresh.user.restaurantId]);
+    assert.equal((await reports.setupProgress(fresh.user.restaurantId)).taxNumber, false, 'blank tax number is not set');
+    await db.query(`update restaurants set tax_number = 'DE123456789' where id = $1`, [fresh.user.restaurantId]);
+    assert.equal((await reports.setupProgress(fresh.user.restaurantId)).taxNumber, true);
     const progress = await reports.setupProgress(actor.restaurantId);
     assert.ok(progress.menuItems > 0 && progress.kitchenTickets > 0);
   });

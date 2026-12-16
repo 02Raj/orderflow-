@@ -32,7 +32,10 @@ async function call<T>(path: string, init?: RequestInit & { json?: unknown }): P
     headers: json === undefined ? rest.headers : { "Content-Type": "application/json" },
     body: json === undefined ? rest.body : JSON.stringify(json),
   });
-  const data = await response.json().catch(() => ({}));
+  const data = await response.json().catch((failure) => {
+    if (rest.signal?.aborted) throw failure;
+    return {};
+  });
   if (!response.ok) throw new RequestError(data.message ?? "Request failed.", response.status);
   return data as T;
 }
@@ -104,8 +107,7 @@ export function OutreachWorkspace({ onSignedOut }: { onSignedOut: () => void }) 
   }
   const { stats, settings, config } = overview;
   const setupMissing = [
-    !config.leadSearch && "RAPIDAPI_KEY (lead search)",
-    !config.writer && "RAPIDROUTER_API_KEY (email drafts)",
+    (!config.leadSearch || !config.writer) && "RAPIDROUTER_API_KEY (lead search and email drafts)",
     (!settings.senderName || !settings.postalAddress) && "your name and postal address (Settings below)",
   ].filter(Boolean);
 
@@ -125,7 +127,7 @@ export function OutreachWorkspace({ onSignedOut }: { onSignedOut: () => void }) 
     <BetTracker stats={stats}/>
 
     <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_380px]">
-      <FindLeads busy={busy === "search"} disabled={!config.leadSearch} onSearch={(input) => run("search", () => call<{ found: number; added: number; duplicates: number; suppressed: number; withEmail: number }>("search", { method: "POST", json: input }), (r) => `Found ${r.found} venues (${r.withEmail} with email). Added ${r.added} new, skipped ${r.duplicates} duplicates and ${r.suppressed} opted-out or existing customers.`)}/>
+      <FindLeads busy={busy === "search"} disabled={!config.leadSearch} onSearch={(input) => run("search", () => call<{ found: number; added: number; duplicates: number; suppressed: number; withEmail: number }>("search", { method: "POST", json: input }), (r) => `Found ${r.found} venues. Added ${r.added} new, skipped ${r.duplicates} duplicates. Review sources and add verified emails manually.`)}/>
       <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
         <button onClick={() => setShowSettings((value) => !value)} className="flex w-full items-center justify-between text-left font-bold">Sender settings <span className="text-sm font-semibold text-blue-600">{showSettings ? "Hide" : "Edit"}</span></button>
         {!showSettings ? <p className="mt-2 text-sm text-slate-500">{settings.senderName || "No name"} · {settings.gmailAccount || "default Gmail account"} · cap {settings.dailyCap}/day · model {config.model ?? "not set"}</p>
@@ -142,7 +144,7 @@ export function OutreachWorkspace({ onSignedOut }: { onSignedOut: () => void }) 
         </div>
         <form onSubmit={(e) => { e.preventDefault(); setQuery(search.trim()); setPageNo(1); }} className="flex gap-2"><input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search name, city, email" className="h-9 w-64 rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm"/><button className="h-9 rounded-lg bg-slate-900 px-3 text-sm font-semibold text-white">Search</button></form>
       </div>
-      {!page.leads.length ? <p className="grid min-h-48 place-items-center p-6 text-center text-sm text-slate-500">{view === "queue" ? "No leads ready. Run a search above, e.g. \"cafes in Bandra, Mumbai\"." : view === "followups" ? "No follow-ups due today." : "Nothing here."}</p>
+      {!page.leads.length ? <p className="grid min-h-48 place-items-center p-6 text-center text-sm text-slate-500">{view === "queue" ? "No leads ready. Find venues above, review their sources, and add verified emails from the call-or-visit list." : view === "followups" ? "No follow-ups due today." : "Nothing here."}</p>
         : <div className="divide-y divide-slate-100">{page.leads.map((lead) => <LeadCard key={lead.id} lead={lead} settings={settings} busy={busy} run={run} canDraft={config.writer}/>)}</div>}
       <div className="flex justify-between border-t border-slate-100 px-5 py-3"><span className="text-sm text-slate-500">Page {page.page}</span><div className="flex gap-2"><button disabled={pageNo <= 1} onClick={() => setPageNo(pageNo - 1)} className="rounded-lg border px-3 py-1.5 text-sm font-semibold disabled:opacity-40">Previous</button><button disabled={!page.hasNext} onClick={() => setPageNo(pageNo + 1)} className="rounded-lg border px-3 py-1.5 text-sm font-semibold disabled:opacity-40">Next</button></div></div>
     </section>
@@ -171,13 +173,13 @@ function FindLeads({ busy, disabled, onSearch }: { busy: boolean; disabled: bool
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    onSearch({ query: String(form.get("query") ?? ""), region: String(form.get("region") ?? ""), limit: Number(form.get("limit") ?? 20) });
+    onSearch({ query: String(form.get("query") ?? ""), region: String(form.get("region") ?? ""), limit: Number(form.get("limit") ?? 10) });
   }
-  return <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><h2 className="font-bold">Find restaurants</h2><p className="mt-1 text-sm text-slate-500">Google Maps search via RapidAPI. Each venue&apos;s website is crawled for a public email. Narrow searches (one neighbourhood, one cuisine) give better leads than a whole country.</p>
+  return <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><h2 className="font-bold">Find restaurants</h2><p className="mt-1 text-sm text-slate-500">Rapid Router web search finds cited venue suggestions. Check each source and add a verified email yourself. Narrow searches give better leads. Web search uses paid model credits.</p>
     <form onSubmit={submit} className="mt-4 grid gap-3 sm:grid-cols-[minmax(0,1fr)_90px_90px_auto]">
       <input name="query" required minLength={3} maxLength={160} placeholder="independent cafes in Shoreditch, London" className="h-10 rounded-lg border border-slate-300 px-3 text-sm"/>
       <input name="region" maxLength={2} placeholder="gb" title="Two-letter country code" className="h-10 rounded-lg border border-slate-300 px-3 text-sm lowercase"/>
-      <select name="limit" defaultValue="20" className="h-10 rounded-lg border border-slate-300 px-2 text-sm"><option value="10">10</option><option value="20">20</option><option value="50">50</option></select>
+      <select name="limit" defaultValue="10" className="h-10 rounded-lg border border-slate-300 px-2 text-sm"><option value="5">5</option><option value="10">10</option></select>
       <button disabled={busy || disabled} className="h-10 rounded-lg bg-blue-600 px-4 text-sm font-bold text-white disabled:opacity-50">{busy ? "Searching… (up to 1 min)" : "Find leads"}</button>
     </form>
   </section>;
@@ -219,7 +221,7 @@ function LeadCard({ lead, settings, busy, run, canDraft }: { lead: Lead; setting
       <div className="flex items-start justify-between gap-2"><h3 className="font-bold text-slate-900">{lead.name}</h3><span title="Fit score" className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-bold ${lead.fitScore >= 70 ? "bg-emerald-50 text-emerald-700" : lead.fitScore >= 45 ? "bg-amber-50 text-amber-700" : "bg-slate-100 text-slate-500"}`}>{lead.fitScore}</span></div>
       <p className="text-slate-500">{[lead.category, lead.city, lead.countryCode].filter(Boolean).join(" · ")}</p>
       <p className="text-slate-500">{lead.rating !== null ? `★ ${lead.rating}` : "No rating"}{lead.reviewCount !== null ? ` · ${lead.reviewCount} reviews` : ""}</p>
-      <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs font-semibold">{lead.website && <a href={lead.website} target="_blank" rel="noreferrer" className="text-blue-600">Website</a>}{lead.mapsUrl && <a href={lead.mapsUrl} target="_blank" rel="noreferrer" className="text-blue-600">Maps</a>}{lead.phone && <a href={`tel:${lead.phone}`} className="text-blue-600">{lead.phone}</a>}</div>
+      <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs font-semibold">{lead.website && <a href={lead.website} target="_blank" rel="noreferrer" className="text-blue-600">Website</a>}{lead.mapsUrl && <a href={lead.mapsUrl} target="_blank" rel="noreferrer" className="text-blue-600">Source</a>}{lead.phone && <a href={`tel:${lead.phone}`} className="text-blue-600">{lead.phone}</a>}</div>
       <form onSubmit={(e) => { e.preventDefault(); void update({ email: email.trim() || null }, "Email updated."); }} className="flex gap-1"><input value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Add an email" className="h-8 min-w-0 flex-1 rounded-md border border-slate-200 px-2 text-xs"/>{email !== (lead.email ?? "") && <button className="rounded-md border px-2 text-xs font-semibold">Save</button>}</form>
       {lead.otherEmails.length > 0 && <p className="text-xs text-slate-400">Also: {lead.otherEmails.join(", ")}</p>}
       <div className="flex items-center gap-2"><select value={lead.status} disabled={busy === `lead-${lead.id}`} onChange={(e) => void update({ status: e.target.value }, `${lead.name}: ${STATUS_LABEL[e.target.value as LeadStatus]}.`)} className="h-8 rounded-md border border-slate-200 px-2 text-xs font-semibold">{LEAD_STATUSES.map((status) => <option key={status} value={status}>{STATUS_LABEL[status]}</option>)}</select>
@@ -231,7 +233,7 @@ function LeadCard({ lead, settings, busy, run, canDraft }: { lead: Lead; setting
     <div className="min-w-0">
       {draft ? <DraftEditor key={draft.id} draft={draft} lead={lead} settings={settings} busy={busy} run={run}/>
         : stopped ? <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-500">Sequence stopped ({STATUS_LABEL[lead.status]}).</p>
-        : !lead.email ? <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-500">No public email found. Call, visit, or add an email on the left.</p>
+        : !lead.email ? <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-500">No email saved. Check the source, then add a verified email on the left, call, or visit.</p>
         : nextStep > MAX_STEPS ? <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-500">All {MAX_STEPS} emails sent with no reply. Mark it not interested, or try a call or visit.</p>
         : <div className="flex flex-wrap items-center gap-3 rounded-xl border border-dashed border-slate-300 p-4"><button disabled={!canDraft || busy === `draft-${lead.id}`} onClick={() => void run(`draft-${lead.id}`, () => call(`leads/${lead.id}/draft`, { method: "POST" }))} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-50">{busy === `draft-${lead.id}` ? "Writing…" : nextStep === 1 ? "Write first email" : `Write follow-up ${nextStep - 1}`}</button>{lead.nextFollowUpAt && !due && <span className="text-xs text-amber-700">Follow-up is not due until {day(lead.nextFollowUpAt)}.</span>}</div>}
       {sent.length > 0 && <div className="mt-3"><button onClick={() => setShowHistory((value) => !value)} className="text-xs font-semibold text-slate-500">{showHistory ? "Hide" : "Show"} {sent.length} sent email{sent.length > 1 ? "s" : ""}</button>

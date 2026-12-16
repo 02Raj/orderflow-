@@ -42,7 +42,7 @@ export async function dispatchOutreach(request: NextRequest, path: string): Prom
   }
 
   if (method === 'POST' && route === '/search') {
-    // Each search spends paid RapidAPI credits.
+    // Rapid Router web search and model tokens may incur charges.
     throttle('outreach-search', 10, 60);
     const input = await body(request);
     const query = typeof input.query === 'string' ? input.query : '';

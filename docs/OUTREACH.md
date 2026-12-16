@@ -6,7 +6,7 @@ It does three jobs and deliberately leaves the fourth to you:
 
 | Step | Who does it | How |
 | --- | --- | --- |
-| Find venues | The tool | Google Maps search through RapidAPI, with each venue's website crawled for a public email |
+| Find venues | The tool, then you | Rapid Router web search suggests venues with cited sources; you check the source and add a verified email |
 | Write the email | The tool, then you | An LLM drafts it from real venue facts only; you read and edit every draft |
 | **Send** | **You** | "Open in Gmail" prefills a compose window in your own mailbox. You press Send. |
 | Track | The tool | Follow-ups come due, replies stop the sequence, opt-outs are blocked forever |
@@ -27,15 +27,14 @@ To automate later, use a provider that explicitly allows cold outreach (for exam
 
 | Variable | Required | Purpose |
 | --- | --- | --- |
-| `RAPIDAPI_KEY` | For lead search | Your RapidAPI key. Subscribe to **Local Business Data** (OpenWeb Ninja) on RapidAPI first. |
-| `RAPIDAPI_LOCAL_BUSINESS_HOST` | No | Defaults to `local-business-data.p.rapidapi.com`. Change only if RapidAPI gives you a different host. |
-| `RAPIDROUTER_API_KEY` | For drafts | Your Rapid Router API key. |
+| `RAPIDROUTER_API_KEY` | For lead search and drafts | Your Rapid Router API key. Live web search requires a paid model. |
 | `RAPIDROUTER_MODEL` | No | Defaults to `openai/gpt-4o-mini`. Set a different [Rapid Router model](https://rapidrouter.ai/models) if needed. |
+| `RAPIDROUTER_LEAD_MODEL` | No | Overrides the model for lead search only. Defaults to `RAPIDROUTER_MODEL`. The model must support the web plugin and must not be a `:free` model. |
 | `RAPIDROUTER_BASE_URL` | No | Defaults to `https://rapidrouter.ai/api/v1`. |
 
 The writer uses a compact product brief, removes the app's signature from follow-up history, limits unusually long edited email excerpts, and caps output tokens by email step (220, 180, then 160). Drafts still need review before sending.
 
-The admin portal also needs `PLATFORM_ADMIN_EMAIL`, `PLATFORM_ADMIN_PASSWORD` and `PLATFORM_ADMIN_SESSION_SECRET` (see the README). Redeploy after adding variables. Until all of the above are set, the Outreach tab shows a yellow "Setup needed" banner.
+The admin portal also needs `PLATFORM_ADMIN_EMAIL`, `PLATFORM_ADMIN_PASSWORD` and `PLATFORM_ADMIN_SESSION_SECRET` (see the README). Redeploy after adding variables. Until the key and sender identity are set, the Outreach tab shows a yellow "Setup needed" banner.
 
 ### 2. Sender settings (in the Outreach tab)
 
@@ -68,11 +67,11 @@ The advice below is the consensus of current cold-email guides. It is not a guar
    - `Not interested` for a polite no
    - **`Opted out`** for "stop" or "no", or any sign they don't want email. This blocks the address permanently, even if the lead is deleted and found again by a later search.
 4. **No email: call or visit** tab: venues without a public email. In-person visits to these usually beat email for local restaurants. Log what happened in Notes.
-5. Run one or two **new searches** when the queue runs low. Narrow searches give better leads, e.g. `independent cafes in Bandra, Mumbai`, region `in`. Each search spends RapidAPI credits: one per venue, plus one per venue for email extraction.
+5. Run one or two **new searches** when the queue runs low. Narrow searches give better leads, e.g. `independent cafes in Bandra, Mumbai`, region `in`. Rapid Router's web plugin returns up to 10 cited results per search. Review each source, find a public business email yourself, and add it to the lead card. Searches use model tokens and may incur a web search fee.
 
 ## What the tool enforces
 
-- **Deduplication.** The same Google place and the same email are never imported twice. Emails belonging to existing OrderNFlow users are skipped.
+- **Deduplication.** The same cited source and venue name, or the same email, are never imported twice. Emails belonging to existing OrderNFlow users are skipped.
 - **Opt-outs are permanent.** Every address on an opted-out lead goes on a suppression list that survives deleting the lead.
 - **Three touches maximum**, with a follow-up gap of 3 days and then 4 days.
 - **Daily cap** on logged sends.
@@ -102,11 +101,9 @@ The dark **90-day bet** panel tracks the continue, pivot and stop test from STRA
 
 | Message | Fix |
 | --- | --- |
-| Add RAPIDAPI_KEY… | Set the variable in Vercel and redeploy. |
-| RapidAPI refused the key | Check the key, and that you are subscribed to Local Business Data. |
-| RapidAPI quota or rate limit reached | Wait, or upgrade the RapidAPI plan. |
-| The lead search timed out | Use a smaller limit. Email extraction crawls every website. |
-| Add RAPIDROUTER_API_KEY… | Set the key and redeploy. |
+| Add RAPIDROUTER_API_KEY… | Set the key in Vercel and redeploy. |
+| Rapid Router returned no web citations | Narrow the search and retry. Only cited venues are imported. |
+| Rapid Router web search failed | Retry later. The tool does not import ungrounded model results. |
 | The Rapid Router request failed (404/400) | `RAPIDROUTER_MODEL` may be misspelled. Copy the id exactly from Rapid Router. |
 | The LLM account is out of credit | Top up Rapid Router or select a free model. |
 | Daily cap reached | Stop for today. Raise the cap only after the domain is warmed up. |
@@ -118,12 +115,12 @@ The dark **90-day bet** panel tracks the continue, pivot and stop test from STRA
 | --- | --- |
 | UI | [src/app/admin/outreach.tsx](../src/app/admin/outreach.tsx), mounted from [portal.tsx](../src/app/admin/portal.tsx) |
 | Shared pure helpers (statuses, fit score, footer, Gmail link) | [src/lib/outreach.ts](../src/lib/outreach.ts) |
-| Lead search (RapidAPI) | [src/server/outreach/lead-source.ts](../src/server/outreach/lead-source.ts) |
+| Lead search (Rapid Router web plugin) | [src/server/outreach/lead-source.ts](../src/server/outreach/lead-source.ts) |
 | Draft writer (OpenAI-compatible) | [src/server/outreach/writer.ts](../src/server/outreach/writer.ts) |
 | Pipeline rules and DB access | [src/server/outreach/outreach.service.ts](../src/server/outreach/outreach.service.ts) |
 | HTTP routes (all behind the admin session) | [src/server/outreach/routes.ts](../src/server/outreach/routes.ts), dispatched from [admin.ts](../src/server/admin.ts) |
 | Tables `outreach_leads`, `outreach_messages`, `outreach_suppressions`, `outreach_settings` | end of [schema.sql](../src/server/database/schema.sql) |
-| Tests | Unit: [test/outreach.test.ts](../test/outreach.test.ts). Browser e2e: [e2e/admin-outreach.spec.ts](../e2e/admin-outreach.spec.ts), run against the fake RapidAPI + LLM in [e2e/mock-providers.mjs](../e2e/mock-providers.mjs), so it costs no API credits |
+| Tests | Unit: [test/outreach.test.ts](../test/outreach.test.ts). Browser e2e: [e2e/admin-outreach.spec.ts](../e2e/admin-outreach.spec.ts), run against a fake Rapid Router response in [e2e/mock-providers.mjs](../e2e/mock-providers.mjs), so it costs no API credits |
 
 API (prefix `/api/admin/outreach`, platform-admin cookie required):
 
@@ -131,11 +128,11 @@ API (prefix `/api/admin/outreach`, platform-admin cookie required):
 | --- | --- | --- |
 | GET | `/overview` | Settings, stats, pipeline counts, config status |
 | GET | `/leads?view=&q=&page=` | Views: `queue`, `followups`, `drafts`, `walkin`, `all`, or any status |
-| POST | `/search` `{query, region?, limit?}` | Searches RapidAPI and imports new leads |
+| POST | `/search` `{query, region?, limit?}` | Searches Rapid Router web results and imports cited leads (maximum 10) |
 | PUT | `/settings` | Saves sender settings |
 | PATCH / DELETE | `/leads/:id` | Updates status, notes or email / deletes the lead |
 | POST | `/leads/:id/draft` | Writes, or rewrites, the next email in the sequence |
 | PATCH / DELETE | `/messages/:id` | Edits / discards a draft |
 | POST | `/messages/:id/sent` | Logs a send: enforces the cap, opt-outs and identity, and schedules the follow-up |
 
-Sources for the policy and deliverability points above: [Resend AUP](https://resend.com/legal/acceptable-use), [ICO business-to-business marketing](https://ico.org.uk/for-organisations/direct-marketing-and-privacy-and-electronic-communications/business-to-business-marketing/), [Gmail and Yahoo sender requirements (Red Sift)](https://redsift.com/guides/bulk-email-sender-requirements), [OpenWeb Ninja Local Business Data](https://www.openwebninja.com/api/local-business-data), [Rapid Router API reference](https://rapidrouter.ai/docs/reference).
+Sources for the policy and deliverability points above: [Resend AUP](https://resend.com/legal/acceptable-use), [ICO business-to-business marketing](https://ico.org.uk/for-organisations/direct-marketing-and-privacy-and-electronic-communications/business-to-business-marketing/), [Gmail and Yahoo sender requirements (Red Sift)](https://redsift.com/guides/bulk-email-sender-requirements), [Rapid Router web search](https://rapidrouter.ai/docs/websearch).

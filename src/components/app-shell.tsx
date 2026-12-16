@@ -11,7 +11,7 @@ import { BillingStatus, Restaurant, VenueLocation } from "@/lib/types";
 import { useOrderStream } from "@/lib/use-order-stream";
 import { playNewOrderSound, playReadyBellSound } from "@/lib/kitchen-sound";
 import { Icons } from "@/components/icons";
-import { DemoTourModal } from "@/components/demo-tour-modal";
+import { GuidedTour } from "@/components/guided-tour";
 
 const NAV = [
   { href: "/app", label: "Floor", icon: Icons.floor, roles: ["owner", "manager", "staff"] },
@@ -36,6 +36,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [locationError, setLocationError] = useState("");
   const [ready, setReady] = useState(false);
   const [tourOpen, setTourOpen] = useState(false);
+  const [tourRequest, setTourRequest] = useState(0);
   const [pinOpen, setPinOpen] = useState(false);
   const [floorBell, setFloorBell] = useState(false);
   const [subscribing, setSubscribing] = useState(false);
@@ -178,7 +179,10 @@ export function AppShell({ children }: { children: ReactNode }) {
             </button>
             <button
               type="button"
-              onClick={() => setTourOpen(true)}
+              onClick={() => {
+                setTourOpen(true);
+                setTourRequest((n) => n + 1);
+              }}
               className="text-xs font-semibold text-[var(--chili-dark)] underline"
             >
               Guided tour
@@ -282,12 +286,14 @@ export function AppShell({ children }: { children: ReactNode }) {
         </nav>
       </aside>
       <section className="min-w-0">
-        <DemoTourModal
-          userEmail={user.email}
+        {children}
+        <GuidedTour
+          user={user}
+          restaurantName={restaurant?.name ?? ""}
           externalOpen={tourOpen}
+          openRequest={tourRequest}
           onExternalClose={() => setTourOpen(false)}
         />
-        {children}
       </section>
       <nav aria-label="Main navigation" className={`fixed inset-x-0 bottom-0 z-30 grid ${moreLinks.length ? "grid-cols-5" : "grid-cols-4"} gap-1 border-t border-[var(--rule)] bg-[var(--ticket)]/95 px-2 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] backdrop-blur md:hidden`}>
         {links.slice(0, 4).map((item) => {
