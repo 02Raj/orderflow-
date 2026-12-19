@@ -18,6 +18,8 @@ export type LeadCandidate = {
   rating: number | null;
   reviewCount: number | null;
   mapsUrl: string | null;
+  /** Starting notes for the lead, such as social profile links. */
+  notes?: string | null;
   fitScore: number;
 };
 

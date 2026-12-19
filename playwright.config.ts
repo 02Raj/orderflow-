@@ -61,6 +61,8 @@ export default defineConfig({
       RAPIDROUTER_API_KEY: 'e2e-llm-key',
       RAPIDROUTER_MODEL: 'e2e/mock-model',
       RAPIDROUTER_BASE_URL: 'http://127.0.0.1:43125/v1',
+      APIFY_API_TOKEN: 'e2e-apify-token',
+      APIFY_BASE_URL: 'http://127.0.0.1:43125/apify',
     },
   }],
 });

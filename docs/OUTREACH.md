@@ -6,7 +6,7 @@ It does three jobs and deliberately leaves the fourth to you:
 
 | Step | Who does it | How |
 | --- | --- | --- |
-| Find venues | The tool, then you | Rapid Router web search suggests venues with cited sources; you check the source and add a verified email |
+| Find venues | The tool, then you | **Google Maps search via Apify** returns venues with phone, website, rating, reviews, Instagram and info@-style email. Rapid Router web search is a second, citation-based option. You check each venue before contacting it |
 | Write the email | The tool, then you | An LLM drafts it from real venue facts only; you read and edit every draft |
 | **Send** | **You** | "Open in Gmail" prefills a compose window in your own mailbox. You press Send. |
 | Track | The tool | Follow-ups come due, replies stop the sequence, opt-outs are blocked forever |
@@ -31,6 +31,18 @@ To automate later, use a provider that explicitly allows cold outreach (for exam
 | `RAPIDROUTER_MODEL` | No | Defaults to `openai/gpt-4o-mini`. Set a different [Rapid Router model](https://rapidrouter.ai/models) if needed. |
 | `RAPIDROUTER_LEAD_MODEL` | No | Overrides the model for lead search only. Defaults to `RAPIDROUTER_MODEL`. The model must support the web plugin and must not be a `:free` model. |
 | `RAPIDROUTER_BASE_URL` | No | Defaults to `https://rapidrouter.ai/api/v1`. |
+| `APIFY_API_TOKEN` | For Google Maps lead search | Apify API token (Apify Console → Settings → API & Integrations). Keep it secret; rotate it if it is ever pasted somewhere public. |
+| `APIFY_BASE_URL` | No | Tests only: points the Apify client at the e2e mock. Leave unset in production. |
+
+#### Google Maps lead search (Apify)
+
+The **Find venues on Google Maps** card runs the Apify Actor [`earlytern/google-maps-leads-scraper`](https://apify.com/earlytern/google-maps-leads-scraper):
+
+- **Input:** what (e.g. `cafe`), where (`Al Barsha, Dubai, United Arab Emirates`), number of places (1–50), lowest rating, and whether to read venue websites for emails and social links. Closed places are skipped.
+- **Cost:** pay per event. On the Apify Free plan: US$0.003 per place, plus US$0.0015 per place whose website gave contacts (paid plans are cheaper). Each run is started with `maxTotalChargeUsd` set to the worst case, shown before you press Search; 50 places with website reading is at most US$0.23. Apify's Free plan includes US$5 of monthly usage and stops each run at 50 places.
+- **How it runs:** the server starts the run and returns at once; the page checks every 5 seconds and imports the results when the run succeeds (usually under a minute for 20 places). A refresh keeps checking the same run.
+- **What is imported:** name, category, address, city, country, phone, website, rating, review count, Google Maps link, the best role email (info@, hello@; personal work emails are dropped), and Instagram/Facebook links in Notes. Places dedupe by Google place ID, and emails against existing leads, OrderNFlow users and the opt-out list.
+- **Compliance:** Google's terms restrict automated collection of Maps content, and UK PECR/GDPR still apply to who you email (see `docs/growth/customer-acquisition-playbook.md`). Keep searches narrow and never publish or sell the data.
 
 The writer uses a compact product brief, removes the app's signature from follow-up history, limits unusually long edited email excerpts, and caps output tokens by email step (220, 180, then 160). Drafts still need review before sending.
 

@@ -1,6 +1,7 @@
 "use client";
 
 import { ConfirmDialog } from "@/components/confirm-dialog";
+import { PasswordInput } from "@/components/password-input";
 import { EmptyState, PageHeader } from "@/components/ui";
 import { api } from "@/lib/api";
 import { getToken, getUser } from "@/lib/session";
@@ -186,10 +187,9 @@ export default function StaffPage() {
             value={form.email}
             onChange={(e) => setForm({ ...form, email: e.target.value })}
           />
-          <input
+          <PasswordInput
             className="field mt-2"
             placeholder="Password"
-            type="password"
             autoComplete="new-password"
             minLength={8}
             required

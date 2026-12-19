@@ -6,6 +6,7 @@ import { api, ApiError } from "@/lib/api";
 import { saveSession, SessionUser } from "@/lib/session";
 import { SiteFooter } from "@/components/legal";
 import { BrandLink } from "@/components/brand";
+import { PasswordInput } from "@/components/password-input";
 import { DEMO_ENABLED } from "@/lib/demo";
 
 export default function LoginPage() {
@@ -93,11 +94,10 @@ export default function LoginPage() {
               Forgot password?
             </Link>
           </span>
-          <input
+          <PasswordInput
             className="field mt-1.5"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            type="password"
             autoComplete="current-password"
             required
           />

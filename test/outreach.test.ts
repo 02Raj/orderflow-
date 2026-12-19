@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { DatabaseService } from '../src/server/database/database.service';
+import { mapsSearchStatus, maxRunCost, normalizePlace, startMapsSearch } from '../src/server/outreach/apify-source';
 import { normalizeBusiness, searchBusinesses, type LeadCandidate } from '../src/server/outreach/lead-source';
 import { OutreachService } from '../src/server/outreach/outreach.service';
 import { buildPrompt, parseDraft, writeDraft } from '../src/server/outreach/writer';
@@ -233,12 +234,99 @@ describe('outreach API access', () => {
     process.env.PLATFORM_ADMIN_EMAIL = 'admin@test.example';
     process.env.PLATFORM_ADMIN_PASSWORD = 'a-long-test-password';
     process.env.PLATFORM_ADMIN_SESSION_SECRET = 'x'.repeat(40);
-    for (const [method, path] of [['GET', 'overview'], ['POST', 'search'], ['PUT', 'settings']] as const) {
+    for (const [method, path] of [['GET', 'overview'], ['POST', 'search'], ['POST', 'maps-search'], ['GET', 'maps-search/AbCdEf1234567890a'], ['PUT', 'settings']] as const) {
       const request = new NextRequest(`http://localhost/api/admin/outreach/${path}`, { method, body: method === 'GET' ? undefined : '{}' });
-      const response = await dispatch(request, ['admin', 'outreach', path]);
+      const response = await dispatch(request, ['admin', 'outreach', ...path.split('/')]);
       assert.equal(response.status, 401, `${method} ${path}`);
     }
     const crossSite = new NextRequest('http://localhost/api/admin/outreach/settings', { method: 'PUT', body: '{}', headers: { 'sec-fetch-site': 'cross-site' } });
     assert.equal((await dispatch(crossSite, ['admin', 'outreach', 'settings'])).status, 403);
+  });
+});
+
+describe('Google Maps leads via Apify', () => {
+  const place = (overrides: Record<string, unknown> = {}) => ({
+    status: 'ok', name: 'Bean There Cafe', category: 'Coffee shop', address: '12 Street, Al Barsha, Dubai', city: 'Dubai',
+    countryCode: 'ae', phone: '+971 4 000 0000', website: 'https://beanthere.example', rating: 4.6, reviewsCount: 210,
+    placeId: 'ChIJ123', googleMapsUrl: 'https://maps.google.com/?cid=1', currentStatus: 'open',
+    emails: [
+      { address: 'sara@beanthere.example', kind: 'personal', domainReceivesMail: true, isDisposable: false, isFreeProvider: false },
+      { address: 'hello@beanthere.example', kind: 'role', domainReceivesMail: true, isDisposable: false, isFreeProvider: false },
+      { address: 'info@dead.example', kind: 'role', domainReceivesMail: false, isDisposable: false, isFreeProvider: false },
+    ],
+    socials: { instagram: 'https://instagram.com/beanthere', facebook: null, linkedin: null, x: null, youtube: null, tiktok: null, github: null, threads: null, pinterest: null },
+    ...overrides,
+  });
+
+  test('keeps venue facts and role emails only, with Instagram in the notes', () => {
+    const lead = normalizePlace(place())!;
+    assert.equal(lead.placeId, 'gmaps:ChIJ123');
+    assert.equal(lead.countryCode, 'AE');
+    assert.equal(lead.email, 'hello@beanthere.example');
+    assert.deepEqual(lead.otherEmails, []);
+    assert.equal(lead.reviewCount, 210);
+    assert.match(lead.notes ?? '', /Instagram: https:\/\/instagram\.com\/beanthere/);
+    assert.ok(lead.fitScore >= 80);
+  });
+
+  test('skips failed rows, closed places and rows without a place id', () => {
+    assert.equal(normalizePlace(place({ status: 'skipped' })), null);
+    assert.equal(normalizePlace(place({ currentStatus: 'closed_forever' })), null);
+    assert.equal(normalizePlace(place({ placeId: null })), null);
+    assert.equal(normalizePlace(place({ website: 'javascript:alert(1)' }))?.website, null);
+  });
+
+  test('cost cap covers places and website contacts', () => {
+    assert.equal(maxRunCost(20, true), 0.09);
+    assert.equal(maxRunCost(50, false), 0.15);
+  });
+
+  test('starts a capped run and imports results when it succeeds', async () => {
+    process.env.APIFY_API_TOKEN = 'test-token';
+    const calls: { url: string; init?: RequestInit }[] = [];
+    const fake = (async (url: string, init?: RequestInit) => {
+      calls.push({ url, init });
+      if (url.includes('/runs?')) return Response.json({ data: { id: 'RunAbc1234567890' } }, { status: 201 });
+      if (url.includes('/actor-runs/RunAbc1234567890')) {
+        return Response.json({ data: { actId: '8H4qP9IuDQLWa5gca', status: 'SUCCEEDED', defaultDatasetId: 'DataAbc123456789', chargedEventCounts: { place: 5, contacts: 3 } } });
+      }
+      if (url.includes('/datasets/DataAbc123456789/items')) {
+        return Response.json([{ ...place(), searchTerm: 'cafe', location: 'Al Barsha, Dubai' }, place({ status: 'no_results', name: null, placeId: null })]);
+      }
+      return new Response('not found', { status: 404 });
+    }) as typeof fetch;
+
+    await assert.rejects(startMapsSearch({ searchTerm: 'cafe', location: 'x' }, fake), /location/);
+    const run = await startMapsSearch({ searchTerm: 'cafe', location: 'Al Barsha, Dubai, United Arab Emirates', limit: 500 }, fake);
+    assert.equal(run.runId, 'RunAbc1234567890');
+    assert.match(calls[0].url, /maxTotalChargeUsd=0\.23/, 'limit clamps to 50 places and the cost cap follows');
+    assert.equal((calls[0].init?.headers as Record<string, string>).Authorization, 'Bearer test-token');
+    const input = JSON.parse(String(calls[0].init?.body));
+    assert.equal(input.maxPlacesPerSearch, 50);
+    assert.equal(input.skipClosed, true);
+
+    const status = await mapsSearchStatus(run.runId, fake);
+    assert.equal(status.state, 'done');
+    if (status.state !== 'done') return;
+    assert.equal(status.candidates.length, 1);
+    assert.equal(status.usageUsd, 0.0195);
+    const imported = await outreach.importLeads(status.candidates, status.label);
+    assert.equal(imported.added, 1);
+    const again = await outreach.importLeads(status.candidates, status.label);
+    assert.equal(again.added, 0, 'the same Google place is never imported twice');
+    const row = await db.one<{ notes: string | null }>(`select notes from outreach_leads where place_id = 'gmaps:ChIJ123'`);
+    assert.match(row?.notes ?? '', /instagram/);
+  });
+
+  test('refuses runs that are not the lead Actor and bad run ids', async () => {
+    process.env.APIFY_API_TOKEN = 'test-token';
+    const other = (async () => Response.json({ data: { actId: 'someOtherActor1', status: 'SUCCEEDED', defaultDatasetId: 'DataAbc123456789' } })) as unknown as typeof fetch;
+    await assert.rejects(mapsSearchStatus('RunAbc1234567890', other), /Unknown search run/);
+    await assert.rejects(mapsSearchStatus('../../users/me', other), /Unknown search run/);
+  });
+
+  test('needs a token', async () => {
+    delete process.env.APIFY_API_TOKEN;
+    await assert.rejects(startMapsSearch({ searchTerm: 'cafe', location: 'Dubai, UAE' }), /APIFY_API_TOKEN/);
   });
 });

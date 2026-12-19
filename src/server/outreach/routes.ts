@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { NotFoundException } from '../errors';
 import { getServices } from '../services';
 import { throttle } from '../throttle';
+import { apifyConfigured, MAX_PLACES_PER_RUN, mapsSearchStatus, startMapsSearch } from './apify-source';
 import { leadSourceConfigured, searchBusinesses } from './lead-source';
 import { OutreachService } from './outreach.service';
 import { writeDraft, writerConfigured, writerModel } from './writer';
@@ -27,7 +28,10 @@ export async function dispatchOutreach(request: NextRequest, path: string): Prom
   if (method === 'GET' && route === '/overview') {
     return ok({
       ...(await outreach.overview()),
-      config: { leadSearch: leadSourceConfigured(), writer: writerConfigured(), model: writerModel() },
+      config: {
+        leadSearch: leadSourceConfigured(), mapsSearch: apifyConfigured(), mapsMaxPlaces: MAX_PLACES_PER_RUN,
+        writer: writerConfigured(), model: writerModel(),
+      },
       trialDays: Number(process.env.TRIAL_DAYS ?? 45),
     });
   }
@@ -52,7 +56,29 @@ export async function dispatchOutreach(request: NextRequest, path: string): Prom
     return ok(await outreach.importLeads(candidates, query));
   }
 
-  let match = route.match(new RegExp(`^/leads/${UUID}$`, 'i'));
+  if (method === 'POST' && route === '/maps-search') {
+    // Starts a paid Apify run, capped per run by maxTotalChargeUsd.
+    throttle('outreach-maps-search', 6, 60);
+    const input = await body(request);
+    return ok(await startMapsSearch({
+      searchTerm: typeof input.searchTerm === 'string' ? input.searchTerm : '',
+      location: typeof input.location === 'string' ? input.location : '',
+      limit: typeof input.limit === 'number' ? input.limit : undefined,
+      minRating: typeof input.minRating === 'string' ? input.minRating : undefined,
+      enrichContacts: input.enrichContacts !== false,
+    }));
+  }
+
+  let match = route.match(/^\/maps-search\/([A-Za-z0-9]{10,32})$/);
+  if (match && method === 'GET') {
+    throttle('outreach-maps-status', 60, 60);
+    const status = await mapsSearchStatus(match[1]);
+    if (status.state !== 'done') return ok(status);
+    const imported = await outreach.importLeads(status.candidates, status.label);
+    return ok({ state: 'done', usageUsd: status.usageUsd, ...imported });
+  }
+
+  match = route.match(new RegExp(`^/leads/${UUID}$`, 'i'));
   if (match && method === 'PATCH') return ok(await outreach.updateLead(match[1], await body(request)));
   if (match && method === 'DELETE') return ok(await outreach.deleteLead(match[1]));
 

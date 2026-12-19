@@ -5,6 +5,7 @@ import { FormEvent, Suspense, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { api, ApiError } from "@/lib/api";
 import { BrandLink } from "@/components/brand";
+import { PasswordInput } from "@/components/password-input";
 import { SiteFooter } from "@/components/legal";
 
 function ResetForm() {
@@ -63,8 +64,7 @@ function ResetForm() {
     <form onSubmit={onSubmit} className="card mt-8 space-y-4 p-5">
       <label className="block text-sm font-medium">
         New password
-        <input
-          type="password"
+        <PasswordInput
           minLength={8}
           required
           autoComplete="new-password"
@@ -75,8 +75,7 @@ function ResetForm() {
       </label>
       <label className="block text-sm font-medium">
         Confirm new password
-        <input
-          type="password"
+        <PasswordInput
           minLength={8}
           required
           autoComplete="new-password"

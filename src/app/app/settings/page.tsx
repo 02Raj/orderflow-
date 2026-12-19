@@ -1,6 +1,7 @@
 "use client";
 
 import { PageHeader } from "@/components/ui";
+import { PasswordInput } from "@/components/password-input";
 import { OrderingScheduleEditor } from "@/components/ordering-schedule";
 import { PickupPromoManager } from "@/components/pickup-promo-manager";
 import { api, formatMoney } from "@/lib/api";
@@ -638,8 +639,7 @@ export default function SettingsPage() {
           </p>
           <label className="mt-4 block text-sm">
             Current password
-            <input
-              type="password"
+            <PasswordInput
               required
               autoComplete="current-password"
               className="field mt-1"
@@ -649,8 +649,7 @@ export default function SettingsPage() {
           </label>
           <label className="mt-3 block text-sm">
             New password
-            <input
-              type="password"
+            <PasswordInput
               minLength={8}
               required
               autoComplete="new-password"
@@ -661,8 +660,7 @@ export default function SettingsPage() {
           </label>
           <label className="mt-3 block text-sm">
             Confirm new password
-            <input
-              type="password"
+            <PasswordInput
               minLength={8}
               required
               autoComplete="new-password"

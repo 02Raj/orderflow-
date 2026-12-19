@@ -20,7 +20,7 @@ type Lead = {
   lastContactedAt: string | null; nextFollowUpAt: string | null; createdAt: string; messages: Message[];
 };
 type Stats = Record<"sentToday" | "sentTotal" | "sentWeek" | "leads" | "withEmail" | "queue" | "contacted" | "replied" | "interested" | "demos" | "trials" | "won" | "optedOut" | "followUpsDue" | "drafts", number>;
-type Overview = { settings: OutreachSettings; stats: Stats; pipeline: { status: LeadStatus; count: number }[]; config: { leadSearch: boolean; writer: boolean; model: string | null }; trialDays: number };
+type Overview = { settings: OutreachSettings; stats: Stats; pipeline: { status: LeadStatus; count: number }[]; config: { leadSearch: boolean; mapsSearch: boolean; mapsMaxPlaces: number; writer: boolean; model: string | null }; trialDays: number };
 type LeadPage = { view: string; page: number; hasNext: boolean; leads: Lead[] };
 
 class RequestError extends Error { constructor(message: string, readonly status: number) { super(message); } }
@@ -72,6 +72,11 @@ export function OutreachWorkspace({ onSignedOut }: { onSignedOut: () => void }) 
     else setError(failure instanceof Error ? failure.message : "Something went wrong.");
   }, [onSignedOut]);
   const reload = () => setRefresh((value) => value + 1);
+  const onMapsDone = useCallback((message: string) => {
+    setError("");
+    setNotice(message);
+    setRefresh((value) => value + 1);
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -107,7 +112,8 @@ export function OutreachWorkspace({ onSignedOut }: { onSignedOut: () => void }) 
   }
   const { stats, settings, config } = overview;
   const setupMissing = [
-    (!config.leadSearch || !config.writer) && "RAPIDROUTER_API_KEY (lead search and email drafts)",
+    !config.writer && "RAPIDROUTER_API_KEY (email drafts)",
+    !config.mapsSearch && !config.leadSearch && "APIFY_API_TOKEN or RAPIDROUTER_API_KEY (lead search)",
     (!settings.senderName || !settings.postalAddress) && "your name and postal address (Settings below)",
   ].filter(Boolean);
 
@@ -127,7 +133,10 @@ export function OutreachWorkspace({ onSignedOut }: { onSignedOut: () => void }) 
     <BetTracker stats={stats}/>
 
     <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_380px]">
+      <div className="space-y-6">
+      <MapsLeads disabled={!config.mapsSearch} maxPlaces={config.mapsMaxPlaces} onDone={onMapsDone} onError={fail}/>
       <FindLeads busy={busy === "search"} disabled={!config.leadSearch} onSearch={(input) => run("search", () => call<{ found: number; added: number; duplicates: number; suppressed: number; withEmail: number }>("search", { method: "POST", json: input }), (r) => `Found ${r.found} venues. Added ${r.added} new, skipped ${r.duplicates} duplicates. Review sources and add verified emails manually.`)}/>
+      </div>
       <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
         <button onClick={() => setShowSettings((value) => !value)} className="flex w-full items-center justify-between text-left font-bold">Sender settings <span className="text-sm font-semibold text-blue-600">{showSettings ? "Hide" : "Edit"}</span></button>
         {!showSettings ? <p className="mt-2 text-sm text-slate-500">{settings.senderName || "No name"} · {settings.gmailAccount || "default Gmail account"} · cap {settings.dailyCap}/day · model {config.model ?? "not set"}</p>
@@ -166,6 +175,107 @@ function BetTracker({ stats }: { stats: Stats }) {
   ];
   return <section className="rounded-2xl bg-[#172033] p-5 text-white"><div className="flex flex-wrap items-baseline justify-between gap-2"><h2 className="font-bold">90-day bet</h2><p className="text-xs text-slate-400">Continue at ≥3 venues in live service and ≥1 paid. Stop if 100 emails + 10 demos give zero active trials.</p></div>
     <div className="mt-4 grid gap-4 sm:grid-cols-4">{goals.map((goal) => <div key={goal.label}><div className="flex justify-between text-sm"><span className="text-slate-300">{goal.label}</span><strong>{goal.value} / {goal.target}</strong></div><div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/10"><div className="h-full rounded-full bg-emerald-400" style={{ width: `${Math.min(100, pct(goal.value, goal.target))}%` }}/></div></div>)}</div>
+  </section>;
+}
+
+type MapsStart = { runId: string; maxCostUsd: number; label: string };
+type MapsStatus =
+  | { state: "running"; status: string }
+  | { state: "failed"; status: string; message: string }
+  | { state: "done"; usageUsd: number | null; found: number; added: number; duplicates: number; suppressed: number; withEmail: number };
+
+const MAPS_RUN_KEY = "ordernflow:admin-maps-run";
+const pricePerPlace = (emails: boolean) => 0.003 + (emails ? 0.0015 : 0);
+
+function savedMapsRun(): MapsStart | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return JSON.parse(window.sessionStorage.getItem(MAPS_RUN_KEY) ?? "null") as MapsStart | null;
+  } catch {
+    return null;
+  }
+}
+
+/** Google Maps search via Apify: starts a capped paid run, polls it, then imports the places as leads. */
+function MapsLeads({ disabled, maxPlaces, onDone, onError }: { disabled: boolean; maxPlaces: number; onDone: (message: string) => void; onError: (failure: unknown) => void }) {
+  const [places, setPlaces] = useState(20);
+  const [emails, setEmails] = useState(true);
+  const [active, setActive] = useState<MapsStart | null>(savedMapsRun);
+  const [elapsed, setElapsed] = useState(0);
+  const [starting, setStarting] = useState(false);
+
+  useEffect(() => {
+    if (!active) return;
+    let stopped = false;
+    const started = Date.now();
+    const finish = () => {
+      window.sessionStorage.setItem(MAPS_RUN_KEY, "null");
+      setActive(null);
+    };
+    async function poll(run: MapsStart) {
+      while (!stopped) {
+        await new Promise((resolve) => setTimeout(resolve, 5000));
+        if (stopped) return;
+        setElapsed(Math.round((Date.now() - started) / 1000));
+        try {
+          const status = await call<MapsStatus>(`maps-search/${run.runId}`);
+          if (status.state === "running") continue;
+          finish();
+          if (status.state === "failed") onError(new Error(status.message));
+          else onDone(`Google Maps: ${status.found} places found, ${status.added} new leads added (${status.withEmail} with an email), ${status.duplicates} already known${status.suppressed ? `, ${status.suppressed} opted out` : ""}.${status.usageUsd ? ` Cost about $${status.usageUsd}.` : ""}`);
+          return;
+        } catch (failure) {
+          finish();
+          onError(failure);
+          return;
+        }
+      }
+    }
+    void poll(active);
+    return () => { stopped = true; };
+  }, [active, onDone, onError]);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    setStarting(true);
+    try {
+      const run = await call<MapsStart>("maps-search", { method: "POST", json: {
+        searchTerm: String(form.get("searchTerm") ?? ""),
+        location: String(form.get("location") ?? ""),
+        limit: places,
+        minRating: String(form.get("minRating") ?? "any"),
+        enrichContacts: emails,
+      } });
+      window.sessionStorage.setItem(MAPS_RUN_KEY, JSON.stringify(run));
+      setElapsed(0);
+      setActive(run);
+    } catch (failure) {
+      onError(failure);
+    } finally {
+      setStarting(false);
+    }
+  }
+
+  const maxCost = Math.ceil(places * pricePerPlace(emails) * 100 - 1e-9) / 100;
+  return <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+    <h2 className="font-bold">Find venues on Google Maps</h2>
+    <p className="mt-1 text-sm text-slate-500">Apify searches Google Maps and each venue&apos;s own website, then adds the places to your leads with phone, website, rating, reviews, Instagram link and any info@-style email. Paid per place; every run has a hard cost cap. Personal emails are left out.</p>
+    {disabled ? <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">Add APIFY_API_TOKEN to the server environment to turn this on.</p> : null}
+    <form onSubmit={submit} className="mt-4 grid gap-3 sm:grid-cols-2">
+      <label className="text-sm font-semibold">What<input name="searchTerm" required minLength={2} maxLength={80} defaultValue="cafe" className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-normal"/></label>
+      <label className="text-sm font-semibold">Where<input name="location" required minLength={3} maxLength={160} placeholder="Al Barsha, Dubai, United Arab Emirates" className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-normal"/></label>
+      <label className="text-sm font-semibold">Places (max {maxPlaces})<input name="places" type="number" min={1} max={maxPlaces} value={places} onChange={(e) => setPlaces(Math.min(maxPlaces, Math.max(1, Number(e.target.value) || 1)))} className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm font-normal"/></label>
+      <label className="text-sm font-semibold">Lowest rating<select name="minRating" defaultValue="any" className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-2 text-sm font-normal"><option value="any">Any</option><option value="3.5">3.5+</option><option value="4">4+</option><option value="4.5">4.5+</option></select></label>
+      <label className="flex items-center gap-2 text-sm sm:col-span-2"><input type="checkbox" checked={emails} onChange={(e) => setEmails(e.target.checked)}/> Read venue websites for emails and Instagram links</label>
+      <div className="flex flex-wrap items-center justify-between gap-3 sm:col-span-2">
+        <p className="text-xs text-slate-500">Max cost this run: <strong>${maxCost.toFixed(2)}</strong> (Apify Free plan prices; paid plans are lower)</p>
+        <button disabled={disabled || starting || Boolean(active)} className="h-10 rounded-lg bg-blue-600 px-4 text-sm font-bold text-white disabled:opacity-50">
+          {active ? `Searching… ${elapsed}s` : starting ? "Starting…" : "Search Google Maps"}
+        </button>
+      </div>
+    </form>
+    {active ? <p role="status" className="mt-3 text-sm text-slate-600">Running “{active.label}”. Usually 1–5 minutes. You can keep working; results are added when it finishes.</p> : null}
   </section>;
 }
 
@@ -215,13 +325,14 @@ function LeadCard({ lead, settings, busy, run, canDraft }: { lead: Lead; setting
   const nextStep = lead.touches + 1;
   const due = lead.nextFollowUpAt && new Date(lead.nextFollowUpAt) <= new Date();
   const update = (patch: Record<string, unknown>, message: string) => run(`lead-${lead.id}`, () => call(`leads/${lead.id}`, { method: "PATCH", json: patch }), message);
+  const instagram = /https:\/\/(?:www\.)?instagram\.com\/[A-Za-z0-9_.]+\/?/.exec(lead.notes ?? "")?.[0] ?? null;
 
   return <article className="grid gap-4 p-5 lg:grid-cols-[minmax(0,320px)_minmax(0,1fr)]">
     <div className="min-w-0 space-y-2 text-sm">
       <div className="flex items-start justify-between gap-2"><h3 className="font-bold text-slate-900">{lead.name}</h3><span title="Fit score" className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-bold ${lead.fitScore >= 70 ? "bg-emerald-50 text-emerald-700" : lead.fitScore >= 45 ? "bg-amber-50 text-amber-700" : "bg-slate-100 text-slate-500"}`}>{lead.fitScore}</span></div>
       <p className="text-slate-500">{[lead.category, lead.city, lead.countryCode].filter(Boolean).join(" · ")}</p>
       <p className="text-slate-500">{lead.rating !== null ? `★ ${lead.rating}` : "No rating"}{lead.reviewCount !== null ? ` · ${lead.reviewCount} reviews` : ""}</p>
-      <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs font-semibold">{lead.website && <a href={lead.website} target="_blank" rel="noreferrer" className="text-blue-600">Website</a>}{lead.mapsUrl && <a href={lead.mapsUrl} target="_blank" rel="noreferrer" className="text-blue-600">Source</a>}{lead.phone && <a href={`tel:${lead.phone}`} className="text-blue-600">{lead.phone}</a>}</div>
+      <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs font-semibold">{lead.website && <a href={lead.website} target="_blank" rel="noreferrer" className="text-blue-600">Website</a>}{lead.mapsUrl && <a href={lead.mapsUrl} target="_blank" rel="noreferrer" className="text-blue-600">{/(?:maps\.google\.|google\.[a-z.]+\/maps)/.test(lead.mapsUrl) ? "Google Maps" : "Source"}</a>}{instagram && <a href={instagram} target="_blank" rel="noreferrer" className="text-pink-600">Instagram</a>}{lead.phone && <a href={`tel:${lead.phone}`} className="text-blue-600">{lead.phone}</a>}</div>
       <form onSubmit={(e) => { e.preventDefault(); void update({ email: email.trim() || null }, "Email updated."); }} className="flex gap-1"><input value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Add an email" className="h-8 min-w-0 flex-1 rounded-md border border-slate-200 px-2 text-xs"/>{email !== (lead.email ?? "") && <button className="rounded-md border px-2 text-xs font-semibold">Save</button>}</form>
       {lead.otherEmails.length > 0 && <p className="text-xs text-slate-400">Also: {lead.otherEmails.join(", ")}</p>}
       <div className="flex items-center gap-2"><select value={lead.status} disabled={busy === `lead-${lead.id}`} onChange={(e) => void update({ status: e.target.value }, `${lead.name}: ${STATUS_LABEL[e.target.value as LeadStatus]}.`)} className="h-8 rounded-md border border-slate-200 px-2 text-xs font-semibold">{LEAD_STATUSES.map((status) => <option key={status} value={status}>{STATUS_LABEL[status]}</option>)}</select>

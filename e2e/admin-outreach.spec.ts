@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 
-// Runs against e2e/mock-providers.mjs (fake Rapid Router web search + LLM).
+// Runs against e2e/mock-providers.mjs (fake Rapid Router web search + LLM, fake Apify Google Maps Actor).
 test.describe.configure({ mode: 'serial' });
 
 async function signIn(page: Page) {
@@ -155,5 +155,27 @@ test.describe('Admin outreach', () => {
     await page.getByLabel('Daily cap').fill('25');
     await page.getByRole('button', { name: 'Save settings' }).click();
     await expect(page.getByRole('status')).toHaveText('Settings saved.');
+  });
+
+  test('Google Maps search via Apify adds venues with phone, rating, email and Instagram', async ({ page }) => {
+    await signIn(page);
+    const maps = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Find venues on Google Maps' }) });
+    await maps.getByLabel('What').fill('cafe');
+    await maps.getByLabel('Where').fill('Al Barsha, Dubai, United Arab Emirates');
+    await maps.getByLabel(/Places/).fill('10');
+    await expect(maps.getByText('Max cost this run: $0.05')).toBeVisible();
+    await maps.getByRole('button', { name: 'Search Google Maps' }).click();
+    await expect(maps.getByRole('button', { name: /Searching/ })).toBeDisabled();
+    await expect(page.getByRole('status').filter({ hasText: 'Google Maps: 2 places found, 2 new leads added (1 with an email)' }))
+      .toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole('status').filter({ hasText: 'Cost about $0.0075' })).toBeVisible();
+    await page.getByRole('button', { name: 'All leads' }).click();
+    const saffron = card(page, 'Saffron Steps Cafe');
+    await expect(saffron).toBeVisible();
+    await expect(saffron.getByRole('textbox').first()).toHaveValue('hello@saffronsteps.example');
+    await expect(saffron.getByRole('link', { name: 'Instagram' })).toHaveAttribute('href', 'https://instagram.com/saffronsteps');
+    await expect(saffron.getByRole('link', { name: 'Google Maps' })).toBeVisible();
+    await expect(saffron.getByText('★ 4.7 · 240 reviews')).toBeVisible();
+    await expect(card(page, 'Dune Roasters')).toBeVisible();
   });
 });

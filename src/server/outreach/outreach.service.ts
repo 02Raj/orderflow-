@@ -145,12 +145,12 @@ export class OutreachService {
       }
       const result = await this.db.query(
         `insert into outreach_leads (id, place_id, name, category, address, city, country_code, phone, website, email,
-           other_emails, rating, review_count, maps_url, search_query, fit_score)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $13, $14, $15, $16)
+           other_emails, rating, review_count, maps_url, search_query, fit_score, notes)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $13, $14, $15, $16, $17)
          on conflict (place_id) where place_id is not null do nothing`,
         [randomUUID(), lead.placeId, lead.name, lead.category, lead.address, lead.city, lead.countryCode, lead.phone,
           lead.website, lead.email, JSON.stringify(lead.otherEmails), lead.rating, lead.reviewCount, lead.mapsUrl,
-          searchQuery.slice(0, 160), lead.fitScore],
+          searchQuery.slice(0, 160), lead.fitScore, lead.notes ?? null],
       );
       if (result.rowCount) added++;
       else duplicates++;
