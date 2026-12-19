@@ -37,7 +37,8 @@ const ORIGINAL_PUBLISHED_AT = "2026-12-06";
 const NEW_POSTS_PUBLISHED_AT = "2026-12-07";
 const GUIDES_UPDATED_AT = "2026-12-07";
 const DUBAI_OWNER_GUIDE_PUBLISHED_AT = "2026-12-15";
-export const BLOG_UPDATED_AT = "2026-12-15";
+const QR_MENU_GUIDE_PUBLISHED_AT = "2026-12-19";
+export const BLOG_UPDATED_AT = "2026-12-19";
 
 export const blogCover = {
   src: "https://ik.imagekit.io/jxydeskzlm/cafe-before-service.webp",
@@ -650,6 +651,127 @@ export const blogPosts: BlogPost[] = [
       },
       { label: "UAE Federal Tax Authority", url: "https://tax.gov.ae/en/" },
     ],
+  },
+  {
+    slug: "how-to-make-qr-code-menu-restaurant",
+    // Temporary: replace with a dedicated menu-building cover (see docs/BLOG.md) before promoting the post.
+    cover: covers.menuAdvice,
+    publishedAt: QR_MENU_GUIDE_PUBLISHED_AT,
+    updatedAt: QR_MENU_GUIDE_PUBLISHED_AT,
+    seoTitle: "How to Make a QR Code Menu for Your Restaurant, Step by Step",
+    title: "How to make a QR code menu guests can order from: a step-by-step guide",
+    description: "Turn your paper or PDF menu into a QR code menu guests can order from: import dishes, add options, allergens and phone photos, then print table QR codes.",
+    keywords: [
+      "how to make a QR code menu",
+      "QR code menu for restaurant",
+      "PDF menu to QR code",
+      "digital menu with photos",
+      "QR menu ordering",
+      "table QR code size",
+      "QR menu Dubai",
+      "Arabic English digital menu",
+    ],
+    quickAnswer: "To make a QR code menu guests can order from, import your existing menu into a QR ordering system, add options, extras and allergens to the dishes that need them, add a few phone photos, then print one QR code per table. Before opening, scan each code from a guest’s seat and send a test order to the kitchen.",
+    faqs: [
+      {
+        q: "What is the difference between a QR menu and a QR ordering menu?",
+        a: "A basic QR menu opens a PDF or web page that guests can only read. A QR ordering menu lets guests choose dishes and options and send the order straight to the kitchen, linked to their table. Both start with a scan; only the second removes the wait to order.",
+      },
+      {
+        q: "Can I make a QR code menu for free?",
+        a: "Free QR generators can link a code to a PDF of your menu, which works for viewing. Ordering from the table needs software that receives orders. OrderNFlow has a 45-day free trial with no card, then costs US$29 per location per month with 0% commission on orders.",
+      },
+      {
+        q: "Can I use my existing PDF menu?",
+        a: "Yes. Copy the text from the PDF, spreadsheet or old ordering system and paste it into OrderNFlow’s menu import. Put each category on its own line ending with a colon, then each dish with its price. A preview shows what will be imported before you save.",
+      },
+      {
+        q: "Do I need to reprint QR codes when prices change?",
+        a: "No. Each table QR opens your live menu, so price changes, new dishes and sold-out items show the moment you save them. Reprint only if you replace a table’s code, for example after a printed code is copied or damaged.",
+      },
+      {
+        q: "How big should a table QR code be?",
+        a: "Big enough to scan from the guest’s usual seat without leaning over. As a rough guide, keep it at least about 3 cm wide on a table card and larger on a wall or window. Print it with a white margin and test it in your actual lighting.",
+      },
+      {
+        q: "Do I need a photo for every dish?",
+        a: "No. Start with your best sellers and the dishes guests ask about most. Photos taken on a phone near a window are enough, as long as the dish looks the way it is actually served.",
+      },
+      {
+        q: "Can guests read the menu in Arabic?",
+        a: "OrderNFlow guest screens are available in English, Arabic (right to left), French and Spanish. Dish names and descriptions appear as you write them, so in Dubai and the wider UAE many venues write both the English and Arabic name.",
+      },
+    ],
+    category: "Menu management",
+    intro: "Most cafés and small restaurants already have a menu: a printed card, a PDF on Instagram or a spreadsheet of prices. You don’t need to rebuild it to start taking orders from the table. This guide walks through turning that menu into a QR code menu guests can order from, in six steps, with the details that stop problems on the first busy shift.",
+    sections: [
+      {
+        title: "First, decide which kind of QR menu you need",
+        paragraphs: [
+          "A view-only QR menu is a code that opens a PDF or a web page. It replaces paper, but guests still wait for a waiter to take the order. A QR ordering menu lets the guest choose dishes and options, then sends the order to the kitchen with the table number on it.",
+          "If your problem is reprinting menus, a view-only menu may be enough. If your problem is waiting time, missed orders or short staff at peak hours, you need ordering. The rest of this guide covers the ordering kind, using OrderNFlow as the example. The same steps apply to most systems.",
+        ],
+      },
+      {
+        title: "Step 1: Get your menu into one clean list",
+        paragraphs: [
+          "Copy the text of your current menu from wherever it lives: the PDF, your website, a spreadsheet or an old ordering system. Put each category on its own line ending with a colon, such as “Breakfast:”, then one dish per line followed by its price, such as “Shakshuka 38”.",
+          "In OrderNFlow, paste that list into the menu import. It reads prices written as 38, 38.00, AED 38 or £12.50, and rows copied from a spreadsheet or CSV. A live preview shows every dish it found and lists any lines it skipped, so you can fix them before importing.",
+          "Use the prices guests actually pay. In the UAE, menu prices shown to consumers should include 5% VAT; in the UK, prices shown to consumers normally include VAT too.",
+        ],
+      },
+      {
+        title: "Step 2: Add options, extras and allergens where they matter",
+        paragraphs: [
+          "Look for the questions staff ask at the table, like “Which milk?”, “How would you like it cooked?” or “Any extra cheese?”. Each one becomes an option group on the dish. Mark choices that must be made, such as size or doneness, as required, and give paid extras their own price.",
+          "Then record allergens for each dish, including sauces, garnishes and add-ons. Guests can flag their own allergy when ordering, and the note shows on the kitchen ticket. Keep staff available for allergy questions: a digital menu supports that conversation but doesn’t replace it.",
+        ],
+      },
+      {
+        title: "Step 3: Add dish photos you can take on a phone",
+        paragraphs: [
+          "Photos help guests choose, especially for dishes with unfamiliar names. You don’t need a photographer. Start with your five to ten best sellers.",
+          "Shoot during a quiet hour next to a window, without the flash. Put the plate on a plain table, take the photo from directly above for flat dishes such as pizza and bowls, or from a low angle for burgers, drinks and desserts, and use the same angle for similar dishes so the menu looks consistent. Photograph the dish as it is really served, so the plate that arrives matches the picture.",
+          "In OrderNFlow, open the dish and choose Photo. The image is resized and compressed on the phone before it uploads, so the menu stays quick on mobile data, and location data is removed from the file.",
+        ],
+        checklist: [
+          "Use daylight from a window and turn the flash off.",
+          "Clear the background: no bottles, cables or receipts.",
+          "Wipe drips off the rim of the plate before shooting.",
+          "Keep the whole dish in the frame with a little space around it.",
+        ],
+      },
+      {
+        title: "Step 4: Write dish names guests understand",
+        paragraphs: [
+          "Guests read a QR menu on a small screen, often in a second language. Keep names short, then add a one-line description with the main ingredients. Avoid names that only your regulars understand, or explain them in the description.",
+          "In Dubai and the wider UAE, many guests read Arabic more comfortably than English. OrderNFlow’s guest screens switch to Arabic (right to left), French and Spanish, and your dish names and descriptions appear as you type them, so write both languages where it helps, for example “Chicken shawarma plate / صحن شاورما دجاج”.",
+        ],
+      },
+      {
+        title: "Step 5: Create one QR code per table and print it",
+        paragraphs: [
+          "Each table should have its own code, so orders reach the kitchen with the right table number. In OrderNFlow, add your tables under Tables & QR, then download each table’s QR as a high-resolution PNG and print it on a table card, sticker or stand.",
+          "Place the code where a seated guest can scan it without leaning over, and avoid curved or glossy surfaces that reflect light. Add one line that says what the code does, such as “Scan to see the menu and order”, and how guests pay. If a code is damaged or copied, use Replace QR: the old code stops working and you print the new one.",
+          "Because the code opens your live menu, you won’t need to reprint for price changes or new dishes. Changes show as soon as you save, and dishes marked sold out disappear from guests’ screens.",
+        ],
+      },
+      {
+        title: "Step 6: Test one order from table to kitchen",
+        paragraphs: [
+          "Before the first real guest, sit at a table and order like a guest would, on mobile data rather than the venue Wi-Fi. Then follow the ticket to the kitchen screen and close the bill. Most problems show up in this single test.",
+        ],
+        checklist: [
+          "Scan every printed code and check the table number matches.",
+          "Order a dish with a required option and a paid extra.",
+          "Add an allergy note and check it appears on the kitchen ticket.",
+          "Mark a dish sold out and confirm guests can no longer order it.",
+          "Request the bill from the table, then split and settle it.",
+          "Open the menu in Arabic or another guest language and read it on a small phone.",
+        ],
+      },
+    ],
+    related: ["how-to-get-guests-to-use-qr-ordering", "allergen-information-digital-menus", "qr-ordering-rollout-mistakes"],
   },
 ];
 
