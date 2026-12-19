@@ -2,7 +2,13 @@
 
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import {
+  emailHtml,
+  emailSearchLinks,
   gmailComposeUrl,
+  instagramHandle,
+  instagramMessage,
+  whatsappMessage,
+  whatsappUrl,
   LEAD_STATUSES,
   MAX_STEPS,
   SEQUENCE_STOPPED,
@@ -20,7 +26,7 @@ type Lead = {
   lastContactedAt: string | null; nextFollowUpAt: string | null; createdAt: string; messages: Message[];
 };
 type Stats = Record<"sentToday" | "sentTotal" | "sentWeek" | "leads" | "withEmail" | "queue" | "contacted" | "replied" | "interested" | "demos" | "trials" | "won" | "optedOut" | "followUpsDue" | "drafts", number>;
-type Overview = { settings: OutreachSettings; stats: Stats; pipeline: { status: LeadStatus; count: number }[]; config: { leadSearch: boolean; mapsSearch: boolean; mapsMaxPlaces: number; writer: boolean; model: string | null }; trialDays: number };
+type Overview = { settings: OutreachSettings; stats: Stats; pipeline: { status: LeadStatus; count: number }[]; config: { leadSearch: boolean; mapsSearch: boolean; mapsMaxPlaces: number; writer: boolean; model: string | null; emailFrom: string | null }; trialDays: number };
 type LeadPage = { view: string; page: number; hasNext: boolean; leads: Lead[] };
 
 class RequestError extends Error { constructor(message: string, readonly status: number) { super(message); } }
@@ -154,7 +160,7 @@ export function OutreachWorkspace({ onSignedOut }: { onSignedOut: () => void }) 
         <form onSubmit={(e) => { e.preventDefault(); setQuery(search.trim()); setPageNo(1); }} className="flex gap-2"><input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search name, city, email" className="h-9 w-64 rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm"/><button className="h-9 rounded-lg bg-slate-900 px-3 text-sm font-semibold text-white">Search</button></form>
       </div>
       {!page.leads.length ? <p className="grid min-h-48 place-items-center p-6 text-center text-sm text-slate-500">{view === "queue" ? "No leads ready. Find venues above, review their sources, and add verified emails from the call-or-visit list." : view === "followups" ? "No follow-ups due today." : "Nothing here."}</p>
-        : <div className="divide-y divide-slate-100">{page.leads.map((lead) => <LeadCard key={lead.id} lead={lead} settings={settings} busy={busy} run={run} canDraft={config.writer}/>)}</div>}
+        : <div className="divide-y divide-slate-100">{page.leads.map((lead) => <LeadCard key={lead.id} lead={lead} settings={settings} busy={busy} run={run} canDraft={config.writer} emailFrom={config.emailFrom} trialDays={overview.trialDays}/>)}</div>}
       <div className="flex justify-between border-t border-slate-100 px-5 py-3"><span className="text-sm text-slate-500">Page {page.page}</span><div className="flex gap-2"><button disabled={pageNo <= 1} onClick={() => setPageNo(pageNo - 1)} className="rounded-lg border px-3 py-1.5 text-sm font-semibold disabled:opacity-40">Previous</button><button disabled={!page.hasNext} onClick={() => setPageNo(pageNo + 1)} className="rounded-lg border px-3 py-1.5 text-sm font-semibold disabled:opacity-40">Next</button></div></div>
     </section>
   </div>;
@@ -305,7 +311,7 @@ function SettingsForm({ settings, trialDays, busy, onSave }: { settings: Outreac
     {field("senderName", "Your name", "Signs every email.")}
     {field("senderTitle", "Title")}
     {field("postalAddress", "Postal address", "Required by US CAN-SPAM in every commercial email. A PO box or registered office works.")}
-    {field("gmailAccount", "Gmail account to send from", "Opens compose in this account when you are signed in to several.")}
+    {field("gmailAccount", "Your Gmail (replies)", "Replies to portal-sent emails go here. Also picks the account for Open in Gmail.")}
     {field("dailyCap", "Daily cap", "25–40 per mailbox is the safe range. A new domain needs warm-up first.")}
     {field("offer", "Offer", `Blank uses: "${trialDays}-day free trial, no card needed, and I set it up with you."`)}
     {field("extraContext", "Extra context for the writer", "Proof points, a customer quote, local angle. Facts only: the writer repeats them.", true)}
@@ -315,7 +321,7 @@ function SettingsForm({ settings, trialDays, busy, onSave }: { settings: Outreac
 
 type Run = <T>(key: string, fn: () => Promise<T>, message?: string | ((result: T) => string)) => Promise<T | null>;
 
-function LeadCard({ lead, settings, busy, run, canDraft }: { lead: Lead; settings: OutreachSettings; busy: string | null; run: Run; canDraft: boolean }) {
+function LeadCard({ lead, settings, busy, run, canDraft, emailFrom, trialDays }: { lead: Lead; settings: OutreachSettings; busy: string | null; run: Run; canDraft: boolean; emailFrom: string | null; trialDays: number }) {
   const draft = lead.messages.find((m) => m.status === "draft") ?? null;
   const sent = lead.messages.filter((m) => m.status === "sent");
   const [notes, setNotes] = useState(lead.notes ?? "");
@@ -325,14 +331,29 @@ function LeadCard({ lead, settings, busy, run, canDraft }: { lead: Lead; setting
   const nextStep = lead.touches + 1;
   const due = lead.nextFollowUpAt && new Date(lead.nextFollowUpAt) <= new Date();
   const update = (patch: Record<string, unknown>, message: string) => run(`lead-${lead.id}`, () => call(`leads/${lead.id}`, { method: "PATCH", json: patch }), message);
-  const instagram = /https:\/\/(?:www\.)?instagram\.com\/[A-Za-z0-9_.]+\/?/.exec(lead.notes ?? "")?.[0] ?? null;
+  const handle = instagramHandle(lead.notes);
+  const intro = { venue: lead.name, senderName: settings.senderName, offer: settings.offer, trialDays };
+  const whatsapp = whatsappUrl(lead.phone, whatsappMessage(intro));
+  const [copied, setCopied] = useState(false);
+  async function copyDm() {
+    await navigator.clipboard.writeText(instagramMessage(intro));
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 2500);
+  }
 
   return <article className="grid gap-4 p-5 lg:grid-cols-[minmax(0,320px)_minmax(0,1fr)]">
     <div className="min-w-0 space-y-2 text-sm">
       <div className="flex items-start justify-between gap-2"><h3 className="font-bold text-slate-900">{lead.name}</h3><span title="Fit score" className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-bold ${lead.fitScore >= 70 ? "bg-emerald-50 text-emerald-700" : lead.fitScore >= 45 ? "bg-amber-50 text-amber-700" : "bg-slate-100 text-slate-500"}`}>{lead.fitScore}</span></div>
       <p className="text-slate-500">{[lead.category, lead.city, lead.countryCode].filter(Boolean).join(" · ")}</p>
       <p className="text-slate-500">{lead.rating !== null ? `★ ${lead.rating}` : "No rating"}{lead.reviewCount !== null ? ` · ${lead.reviewCount} reviews` : ""}</p>
-      <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs font-semibold">{lead.website && <a href={lead.website} target="_blank" rel="noreferrer" className="text-blue-600">Website</a>}{lead.mapsUrl && <a href={lead.mapsUrl} target="_blank" rel="noreferrer" className="text-blue-600">{/(?:maps\.google\.|google\.[a-z.]+\/maps)/.test(lead.mapsUrl) ? "Google Maps" : "Source"}</a>}{instagram && <a href={instagram} target="_blank" rel="noreferrer" className="text-pink-600">Instagram</a>}{lead.phone && <a href={`tel:${lead.phone}`} className="text-blue-600">{lead.phone}</a>}</div>
+      <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs font-semibold">{lead.website && <a href={lead.website} target="_blank" rel="noreferrer" className="text-blue-600">Website</a>}{lead.mapsUrl && <a href={lead.mapsUrl} target="_blank" rel="noreferrer" className="text-blue-600">{/(?:maps\.google\.|google\.[a-z.]+\/maps)/.test(lead.mapsUrl) ? "Google Maps" : "Source"}</a>}{lead.phone && <a href={`tel:${lead.phone}`} className="text-blue-600">{lead.phone}</a>}</div>
+      {(whatsapp || handle) && <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold">
+        {whatsapp && <a href={whatsapp} target="_blank" rel="noreferrer" title="Opens WhatsApp with an intro typed in. Edit it, then send it yourself." className="rounded-md bg-emerald-600 px-2 py-1 text-white">WhatsApp</a>}
+        {handle && <><a href={`https://www.instagram.com/${handle}/`} target="_blank" rel="noreferrer" title="Open their profile to follow them" className="rounded-md border border-pink-200 px-2 py-1 text-pink-700">@{handle}</a>
+          <a href={`https://ig.me/m/${handle}`} target="_blank" rel="noreferrer" title="Opens an Instagram DM. Paste the copied intro." className="rounded-md bg-pink-600 px-2 py-1 text-white">DM</a>
+          <button type="button" onClick={() => void copyDm()} className="rounded-md border px-2 py-1 text-slate-700">{copied ? "Copied ✓" : "Copy DM text"}</button></>}
+      </div>}
+      {!lead.email && <p className="text-xs text-slate-500">Find an email: {emailSearchLinks(lead).map((link, i) => <span key={link.url}>{i ? " · " : ""}<a href={link.url} target="_blank" rel="noreferrer" className="font-semibold text-blue-600">{link.label}</a></span>)}</p>}
       <form onSubmit={(e) => { e.preventDefault(); void update({ email: email.trim() || null }, "Email updated."); }} className="flex gap-1"><input value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Add an email" className="h-8 min-w-0 flex-1 rounded-md border border-slate-200 px-2 text-xs"/>{email !== (lead.email ?? "") && <button className="rounded-md border px-2 text-xs font-semibold">Save</button>}</form>
       {lead.otherEmails.length > 0 && <p className="text-xs text-slate-400">Also: {lead.otherEmails.join(", ")}</p>}
       <div className="flex items-center gap-2"><select value={lead.status} disabled={busy === `lead-${lead.id}`} onChange={(e) => void update({ status: e.target.value }, `${lead.name}: ${STATUS_LABEL[e.target.value as LeadStatus]}.`)} className="h-8 rounded-md border border-slate-200 px-2 text-xs font-semibold">{LEAD_STATUSES.map((status) => <option key={status} value={status}>{STATUS_LABEL[status]}</option>)}</select>
@@ -342,7 +363,7 @@ function LeadCard({ lead, settings, busy, run, canDraft }: { lead: Lead; setting
     </div>
 
     <div className="min-w-0">
-      {draft ? <DraftEditor key={draft.id} draft={draft} lead={lead} settings={settings} busy={busy} run={run}/>
+      {draft ? <DraftEditor key={draft.id} draft={draft} lead={lead} settings={settings} busy={busy} run={run} emailFrom={emailFrom}/>
         : stopped ? <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-500">Sequence stopped ({STATUS_LABEL[lead.status]}).</p>
         : !lead.email ? <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-500">No email saved. Check the source, then add a verified email on the left, call, or visit.</p>
         : nextStep > MAX_STEPS ? <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-500">All {MAX_STEPS} emails sent with no reply. Mark it not interested, or try a call or visit.</p>
@@ -353,9 +374,10 @@ function LeadCard({ lead, settings, busy, run, canDraft }: { lead: Lead; setting
   </article>;
 }
 
-function DraftEditor({ draft, lead, settings, busy, run }: { draft: Message; lead: Lead; settings: OutreachSettings; busy: string | null; run: Run }) {
+function DraftEditor({ draft, lead, settings, busy, run, emailFrom }: { draft: Message; lead: Lead; settings: OutreachSettings; busy: string | null; run: Run; emailFrom: string | null }) {
   const [subject, setSubject] = useState(draft.subject);
   const [body, setBody] = useState(draft.body);
+  const [preview, setPreview] = useState(false);
   const dirty = subject !== draft.subject || body !== draft.body;
   const full = withFooter(body, settings);
   const save = () => (dirty ? call(`messages/${draft.id}`, { method: "PATCH", json: { subject, body } }) : Promise.resolve());
@@ -374,9 +396,15 @@ function DraftEditor({ draft, lead, settings, busy, run }: { draft: Message; lea
     <textarea value={body} onChange={(e) => setBody(e.target.value)} rows={10} className="mt-2 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm leading-6"/>
     <pre className="mt-1 whitespace-pre-wrap rounded-lg bg-white/70 px-3 py-2 font-sans text-xs text-slate-500">{full.slice(body.trim().length).trim()}</pre>
     <p className="mt-2 text-xs text-slate-500">Read it as the owner would. Fix anything that is not true for {lead.name}.</p>
+    {preview && <div className="mt-3 overflow-hidden rounded-lg border border-slate-200 bg-white">
+      <div className="border-b border-slate-100 px-4 py-2 text-xs text-slate-500"><p><strong className="text-slate-700">From:</strong> {settings.senderName || "You"} &lt;{emailFrom ?? settings.gmailAccount ?? "your Gmail"}&gt;</p><p><strong className="text-slate-700">To:</strong> {draft.toEmail}</p><p><strong className="text-slate-700">Subject:</strong> {subject}</p></div>
+      <div className="px-4 py-3" dangerouslySetInnerHTML={{ __html: emailHtml(full, emailFrom ? "#unsubscribe" : undefined) }}/>
+    </div>}
     <div className="mt-3 flex flex-wrap gap-2">
-      <button onClick={() => void openGmail()} className="rounded-lg bg-blue-600 px-3 py-2 text-sm font-bold text-white">1. Open in Gmail</button>
-      <button disabled={busy === `sent-${draft.id}`} onClick={() => void run(`sent-${draft.id}`, async () => { await save(); return call<{ sentToday: number; dailyCap: number }>(`messages/${draft.id}/sent`, { method: "POST" }); }, (r) => `Logged as sent. ${r.sentToday}/${r.dailyCap} today.`)} className="rounded-lg bg-emerald-600 px-3 py-2 text-sm font-bold text-white disabled:opacity-50">2. I sent it</button>
+      {emailFrom ? <button disabled={busy === `send-${draft.id}`} onClick={() => { if (window.confirm(`Send this email to ${draft.toEmail} now from ${emailFrom}?`)) void run(`send-${draft.id}`, async () => { await save(); return call<{ sentToday: number; dailyCap: number }>(`messages/${draft.id}/send`, { method: "POST" }); }, (r) => `Email sent to ${draft.toEmail}. ${r.sentToday}/${r.dailyCap} today.`); }} className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-bold text-white disabled:opacity-50">{busy === `send-${draft.id}` ? "Sending…" : "Send this email"}</button>
+        : <><button onClick={() => void openGmail()} className="rounded-lg bg-blue-600 px-3 py-2 text-sm font-bold text-white">1. Open in Gmail</button>
+      <button disabled={busy === `sent-${draft.id}`} onClick={() => void run(`sent-${draft.id}`, async () => { await save(); return call<{ sentToday: number; dailyCap: number }>(`messages/${draft.id}/sent`, { method: "POST" }); }, (r) => `Logged as sent. ${r.sentToday}/${r.dailyCap} today.`)} className="rounded-lg bg-emerald-600 px-3 py-2 text-sm font-bold text-white disabled:opacity-50">2. I sent it</button></>}
+      <button onClick={() => setPreview((value) => !value)} className="rounded-lg border bg-white px-3 py-2 text-sm font-semibold">{preview ? "Hide preview" : "Preview"}</button>
       <button onClick={() => void navigator.clipboard.writeText(`${subject}\n\n${full}`)} className="rounded-lg border bg-white px-3 py-2 text-sm font-semibold">Copy</button>
       {dirty && <button onClick={() => void run(`save-${draft.id}`, save, "Draft saved.")} className="rounded-lg border bg-white px-3 py-2 text-sm font-semibold">Save edits</button>}
       <button disabled={busy === `draft-${lead.id}`} onClick={() => void run(`draft-${lead.id}`, () => call(`leads/${lead.id}/draft`, { method: "POST" }))} className="rounded-lg border bg-white px-3 py-2 text-sm font-semibold disabled:opacity-50">{busy === `draft-${lead.id}` ? "Rewriting…" : "Rewrite"}</button>

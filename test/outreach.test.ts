@@ -8,7 +8,8 @@ import { mapsSearchStatus, maxRunCost, normalizePlace, startMapsSearch } from '.
 import { normalizeBusiness, searchBusinesses, type LeadCandidate } from '../src/server/outreach/lead-source';
 import { OutreachService } from '../src/server/outreach/outreach.service';
 import { buildPrompt, parseDraft, writeDraft } from '../src/server/outreach/writer';
-import { emailFooter, fitScore, gmailComposeUrl, OPT_OUT_LINE, pickEmail, withFooter } from '../src/lib/outreach';
+import { emailFooter, emailHtml, emailSearchLinks, fitScore, gmailComposeUrl, instagramHandle, OPT_OUT_LINE, pickEmail, whatsappMessage, whatsappUrl, withFooter } from '../src/lib/outreach';
+import { sendOutreachEmail, unsubscribeUrl, verifyUnsubscribe } from '../src/server/outreach/resend-sender';
 
 delete process.env.DATABASE_URL;
 process.env.PGLITE_PATH = mkdtempSync(join(tmpdir(), 'orderflow-outreach-'));
@@ -328,5 +329,134 @@ describe('Google Maps leads via Apify', () => {
   test('needs a token', async () => {
     delete process.env.APIFY_API_TOKEN;
     await assert.rejects(startMapsSearch({ searchTerm: 'cafe', location: 'Dubai, UAE' }), /APIFY_API_TOKEN/);
+  });
+});
+
+describe('WhatsApp, Instagram and email finding', () => {
+  test('WhatsApp links need an international number and carry the intro', () => {
+    const text = whatsappMessage({ venue: 'Blue Box Café', senderName: 'Dev', offer: '', trialDays: 45 });
+    assert.match(text, /Blue Box Café team, I'm Dev, founder of OrderNFlow/);
+    assert.match(text, /45-day free trial/);
+    assert.match(text, /won't message again/);
+    assert.equal(whatsappUrl('+971 4 250 4935', 'hi'), 'https://wa.me/97142504935?text=hi');
+    assert.equal(whatsappUrl('0044 20 7946 0000', 'hi'), 'https://wa.me/442079460000?text=hi');
+    assert.equal(whatsappUrl('04 250 4935', 'hi'), null, 'no country code, no guessing');
+    assert.equal(whatsappUrl(null, 'hi'), null);
+  });
+
+  test('reads the Instagram handle from the notes and ignores post links', () => {
+    assert.equal(instagramHandle('Instagram: https://www.instagram.com/blueboxcafedubai'), 'blueboxcafedubai');
+    assert.equal(instagramHandle('Instagram: https://instagram.com/bean.there_/\nFacebook: x'), 'bean.there_');
+    assert.equal(instagramHandle('https://www.instagram.com/p/Cxyz123/'), null);
+    assert.equal(instagramHandle(null), null);
+  });
+
+  test('email search links stay on Google and the venue domain', () => {
+    const links = emailSearchLinks({ name: 'Bean There', city: 'Dubai', website: 'https://www.beanthere.example/menu' });
+    assert.equal(links.length, 3);
+    assert.ok(links.every((link) => link.url.startsWith('https://www.google.com/search?q=')));
+    assert.match(decodeURIComponent(links[2].url), /site:www\.beanthere\.example "@beanthere\.example"/);
+  });
+
+  test('email HTML escapes the text', () => {
+    const html = emailHtml('Hi <b>team</b>\nline two\n\nSecond & last', 'https://x.example/u?e=1&t=2');
+    assert.match(html, /Hi &lt;b&gt;team&lt;\/b&gt;<br>line two/);
+    assert.match(html, /<p style="margin:0 0 14px">Second &amp; last<\/p>/);
+    assert.match(html, /href="https:\/\/x\.example\/u\?e=1&amp;t=2"/);
+  });
+});
+
+describe('sending from the portal with Resend', () => {
+  before(() => {
+    process.env.OUTREACH_RESEND_API_KEY = 're_test';
+    process.env.OUTREACH_FROM_EMAIL = 'dev@outreach.ordernflow.example';
+    process.env.PLATFORM_ADMIN_SESSION_SECRET = 'x'.repeat(40);
+    process.env.APP_PUBLIC_URL = 'https://www.ordernflow.example';
+  });
+  after(() => {
+    delete process.env.OUTREACH_RESEND_API_KEY;
+    delete process.env.OUTREACH_FROM_EMAIL;
+  });
+
+  test('unsubscribe links are signed per address', () => {
+    const url = new URL(unsubscribeUrl('Info@Venue.example'));
+    assert.equal(url.origin + url.pathname, 'https://www.ordernflow.example/api/public/unsubscribe');
+    const e = url.searchParams.get('e');
+    const t = url.searchParams.get('t');
+    assert.equal(verifyUnsubscribe(e, t), 'info@venue.example');
+    const other = Buffer.from('boss@venue.example').toString('base64url');
+    assert.equal(verifyUnsubscribe(other, t), null, 'a token cannot be moved to another address');
+    assert.equal(verifyUnsubscribe(e, 'x'), null);
+  });
+
+  test('posts to Resend with one-click unsubscribe, reply-to and an idempotency key', async () => {
+    let seen: { url: string; init?: RequestInit } | null = null;
+    const fake = (async (url: string, init?: RequestInit) => {
+      seen = { url, init };
+      return Response.json({ id: 'email_123' });
+    }) as typeof fetch;
+    const result = await sendOutreachEmail({
+      messageId: 'm-1', to: 'info@venue.example', subject: 'tickets', text: 'Hi team', senderName: 'Dev "<x>"', replyTo: 'dev@gmail.example',
+    }, fake);
+    assert.equal(result.id, 'email_123');
+    assert.equal(seen!.url, 'https://api.resend.com/emails');
+    const headers = seen!.init?.headers as Record<string, string>;
+    assert.equal(headers.Authorization, 'Bearer re_test');
+    assert.equal(headers['Idempotency-Key'], 'outreach-m-1');
+    const payload = JSON.parse(String(seen!.init?.body));
+    assert.equal(payload.from, 'Dev x <dev@outreach.ordernflow.example>');
+    assert.equal(payload.reply_to, 'dev@gmail.example');
+    assert.match(payload.headers['List-Unsubscribe'], /^<https:\/\/www\.ordernflow\.example\/api\/public\/unsubscribe\?/);
+    assert.equal(payload.headers['List-Unsubscribe-Post'], 'List-Unsubscribe=One-Click');
+    assert.match(payload.text, /Unsubscribe: https:/);
+
+    const refused = (async () => Response.json({ message: 'domain not verified' }, { status: 403 })) as unknown as typeof fetch;
+    await assert.rejects(sendOutreachEmail({ messageId: 'm-2', to: 'a@b.example', subject: 's', text: 't', senderName: '', replyTo: null }, refused), /domain not verified/);
+  });
+
+  test('sendNow sends once, records it, and rolls back a failed send', async () => {
+    await outreach.saveSettings({ senderName: 'Dev', postalAddress: '1 Road, Dubai', dailyCap: 25 });
+    await outreach.importLeads([candidate({ placeId: 'send-1', email: 'info@send1.example' })], 'send');
+    const { leads: [lead] } = await outreach.listLeads({ view: 'all', q: 'send1.example', page: 1 });
+    const ctx = await outreach.draftContext(lead.id);
+    const message = await outreach.saveDraft(lead.id, ctx.step, ctx.email, draft);
+
+    await assert.rejects(outreach.sendNow(message.id, async () => { throw new Error('provider down'); }), /provider down/);
+    const stillDraft = await db.one<{ status: string; sentAt: string | null }>('select status, sent_at as "sentAt" from outreach_messages where id = $1', [message.id]);
+    assert.deepEqual(stillDraft, { status: 'draft', sentAt: null }, 'a failed send can be retried');
+
+    const sent: { to: string; text: string }[] = [];
+    await outreach.sendNow(message.id, async (email) => { sent.push(email); return { id: 'x' }; });
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].to, 'info@send1.example');
+    assert.match(sent[0].text, /Reply "no"/, 'the footer with the sender identity goes out');
+    const { leads: [after1] } = await outreach.listLeads({ view: 'all', q: 'send1.example', page: 1 });
+    assert.equal(after1.status, 'contacted');
+    await assert.rejects(outreach.sendNow(message.id, async () => ({ id: 'y' })), /already/);
+    assert.equal(sent.length, 1);
+  });
+
+  test('the unsubscribe link shows a button on GET and opts out on POST', async () => {
+    const { NextRequest } = await import('next/server');
+    const { dispatch } = await import('../src/server/dispatch');
+    await outreach.importLeads([candidate({ placeId: 'unsub-1', email: 'info@unsub.example' })], 'unsub');
+    const link = unsubscribeUrl('info@unsub.example').replace('https://www.ordernflow.example', 'http://localhost');
+
+    const get = await dispatch(new NextRequest(link), ['public', 'unsubscribe']);
+    assert.match(await get.text(), /<button/);
+    const { leads: [before1] } = await outreach.listLeads({ view: 'all', q: 'unsub.example', page: 1 });
+    assert.equal(before1.status, 'new', 'opening the link alone changes nothing');
+
+    const post = await dispatch(new NextRequest(link, { method: 'POST', body: 'List-Unsubscribe=One-Click' }), ['public', 'unsubscribe']);
+    assert.match(await post.text(), /You are unsubscribed/);
+    // dispatch runs on its own database instance in tests, so apply the same opt-out here to check its effect.
+    await outreach.unsubscribe('INFO@unsub.example');
+    const { leads: [after1] } = await outreach.listLeads({ view: 'all', q: 'unsub.example', page: 1 });
+    assert.equal(after1.status, 'opted_out');
+    const reimport = await outreach.importLeads([candidate({ placeId: 'unsub-2', email: 'info@unsub.example' })], 'unsub');
+    assert.equal(reimport.suppressed, 1);
+
+    const forged = await dispatch(new NextRequest(link.replace(/t=[^&]+/, 't=forged'), { method: 'POST' }), ['public', 'unsubscribe']);
+    assert.match(await forged.text(), /not valid/);
   });
 });

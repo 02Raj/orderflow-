@@ -5,6 +5,7 @@ import { throttle } from '../throttle';
 import { apifyConfigured, MAX_PLACES_PER_RUN, mapsSearchStatus, startMapsSearch } from './apify-source';
 import { leadSourceConfigured, searchBusinesses } from './lead-source';
 import { OutreachService } from './outreach.service';
+import { emailSendFrom, sendOutreachEmail, verifyUnsubscribe } from './resend-sender';
 import { writeDraft, writerConfigured, writerModel } from './writer';
 
 const UUID = '([\\da-f]{8}-[\\da-f]{4}-[\\da-f]{4}-[\\da-f]{4}-[\\da-f]{12})';
@@ -30,7 +31,7 @@ export async function dispatchOutreach(request: NextRequest, path: string): Prom
       ...(await outreach.overview()),
       config: {
         leadSearch: leadSourceConfigured(), mapsSearch: apifyConfigured(), mapsMaxPlaces: MAX_PLACES_PER_RUN,
-        writer: writerConfigured(), model: writerModel(),
+        writer: writerConfigured(), model: writerModel(), emailFrom: emailSendFrom(),
       },
       trialDays: Number(process.env.TRIAL_DAYS ?? 45),
     });
@@ -103,5 +104,38 @@ export async function dispatchOutreach(request: NextRequest, path: string): Prom
   match = route.match(new RegExp(`^/messages/${UUID}/sent$`, 'i'));
   if (match && method === 'POST') return ok(await outreach.markSent(match[1]));
 
+  match = route.match(new RegExp(`^/messages/${UUID}/send$`, 'i'));
+  if (match && method === 'POST') {
+    throttle('outreach-send', 20, 60);
+    return ok(await outreach.sendNow(match[1], (email) => sendOutreachEmail(email)));
+  }
+
   throw new NotFoundException('Not found');
+}
+
+const page = (title: string, text: string, form = '') => new Response(
+  `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
+  `<meta name="robots" content="noindex"><title>${title}</title></head>` +
+  `<body style="font-family:Arial,Helvetica,sans-serif;max-width:480px;margin:15vh auto;padding:0 20px;color:#222;line-height:1.5">` +
+  `<h1 style="font-size:22px">${title}</h1><p>${text}</p>${form}</body></html>`,
+  { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' } },
+);
+
+/**
+ * Public unsubscribe link from outreach emails. GET only shows a button, because
+ * link scanners open URLs; POST (the button, or a mail app's one-click unsubscribe) acts.
+ */
+export async function handleUnsubscribe(request: NextRequest): Promise<Response> {
+  const params = request.nextUrl.searchParams;
+  const email = verifyUnsubscribe(params.get('e'), params.get('t'));
+  if (!email) return page('Link not valid', 'This unsubscribe link is incomplete. Reply to the email with "no" and we will not email you again.');
+  if (request.method === 'POST') {
+    throttle('outreach-unsubscribe', 60, 60);
+    const { db } = await getServices();
+    await new OutreachService(db).unsubscribe(email);
+    return page('You are unsubscribed', 'You will not get any more emails from OrderNFlow outreach.');
+  }
+  const action = `/api/public/unsubscribe?${new URLSearchParams({ e: params.get('e')!, t: params.get('t')! })}`;
+  return page('Unsubscribe', 'Stop all OrderNFlow outreach emails to this address?',
+    `<form method="post" action="${action.replace(/&/g, '&amp;')}"><button style="font-size:16px;padding:10px 18px;border-radius:8px;border:0;background:#222;color:#fff;cursor:pointer">Unsubscribe</button></form>`);
 }

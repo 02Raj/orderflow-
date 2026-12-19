@@ -6,7 +6,7 @@ test.describe.configure({ mode: 'serial' });
 async function signIn(page: Page) {
   await page.goto('/admin');
   await page.getByLabel('Email address').fill('admin@e2e.test');
-  await page.getByLabel('Password').fill('e2e-admin-password-123');
+  await page.locator('input[name="password"]').fill('e2e-admin-password-123');
   await page.getByRole('button', { name: /Sign in securely/i }).click();
   await page.getByRole('button', { name: 'Outreach' }).click();
   await expect(page.getByRole('heading', { name: 'Outreach', level: 1 })).toBeVisible();
@@ -173,7 +173,9 @@ test.describe('Admin outreach', () => {
     const saffron = card(page, 'Saffron Steps Cafe');
     await expect(saffron).toBeVisible();
     await expect(saffron.getByRole('textbox').first()).toHaveValue('hello@saffronsteps.example');
-    await expect(saffron.getByRole('link', { name: 'Instagram' })).toHaveAttribute('href', 'https://instagram.com/saffronsteps');
+    await expect(saffron.getByRole('link', { name: '@saffronsteps' })).toHaveAttribute('href', 'https://www.instagram.com/saffronsteps/');
+    await expect(saffron.getByRole('link', { name: 'DM' })).toHaveAttribute('href', 'https://ig.me/m/saffronsteps');
+    await expect(saffron.getByRole('link', { name: 'WhatsApp' })).toHaveAttribute('href', /^https:\/\/wa\.me\/\d+\?text=Hi%20Saffron%20Steps%20Cafe%20team/);
     await expect(saffron.getByRole('link', { name: 'Google Maps' })).toBeVisible();
     await expect(saffron.getByText('★ 4.7 · 240 reviews')).toBeVisible();
     await expect(card(page, 'Dune Roasters')).toBeVisible();

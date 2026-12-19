@@ -8,18 +8,20 @@ It does three jobs and deliberately leaves the fourth to you:
 | --- | --- | --- |
 | Find venues | The tool, then you | **Google Maps search via Apify** returns venues with phone, website, rating, reviews, Instagram and info@-style email. Rapid Router web search is a second, citation-based option. You check each venue before contacting it |
 | Write the email | The tool, then you | An LLM drafts it from real venue facts only; you read and edit every draft |
-| **Send** | **You** | "Open in Gmail" prefills a compose window in your own mailbox. You press Send. |
+| **Send** | **You** | **Send this email** sends it from the portal through Resend (when `OUTREACH_RESEND_API_KEY` is set), after a confirm. Without it, "Open in Gmail" prefills a compose window and you press Send there. |
+| WhatsApp and Instagram | You | Each lead with an international phone number gets a **WhatsApp** button that opens a chat with a short intro typed in. Leads with an Instagram profile show **@handle** (open it to follow), **DM**, and **Copy DM text** (Instagram cannot prefill DMs). You send every message yourself. |
 | Track | The tool | Follow-ups come due, replies stop the sequence, opt-outs are blocked forever |
 
-## Why it never sends email itself
+## Sending through Resend: the risk you accepted
 
-This is on purpose. Don't "fix" it by wiring sending to Resend.
+The founder chose on 2026-12-19 to send outreach from the portal through Resend. Know what that means:
 
-- **Resend forbids it.** Its [Acceptable Use Policy](https://resend.com/legal/acceptable-use) prohibits "unsolicited messages of any kind, including cold outreach, purchased lists, or scraped contact data". OrderNFlow's password-reset and daily-summary emails go through Resend. A cold campaign could get that account shut down and break password resets for paying venues.
-- **Volume isn't the bottleneck.** The plan is 20–30 personal notes a day. At that volume, pressing Send yourself costs a few seconds per email. You also read every message before a restaurant owner sees it.
-- **Manual sending keeps your reputation separate.** Mail goes out through Google's normal sending from an inbox you warm up and control. It never touches the product's transactional domain.
+- **Resend's [Acceptable Use Policy](https://resend.com/legal/acceptable-use) forbids it.** It prohibits "unsolicited messages of any kind, including cold outreach, purchased lists, or scraped contact data" and grants no exceptions. Resend may shut an account down without warning, and also does so when complaints pass 0.08% or bounces pass 4%.
+- **Protect the product's own mail.** Password resets and daily summaries use `RESEND_API_KEY`. Outreach uses separate variables, `OUTREACH_RESEND_API_KEY` and `OUTREACH_FROM_EMAIL`. **Use a second Resend account and a separate domain or subdomain** (for example `mail.ordernflow-hq.com` or `hi.ordernflow.com`). Then a ban stops only outreach, not password resets for paying venues. Putting the main key in `OUTREACH_RESEND_API_KEY` works, but risks both.
+- **What the portal does to keep complaints low:** it caps the daily count, refuses opted-out addresses, puts your name and postal address in every email, adds a visible **Unsubscribe** link plus one-click `List-Unsubscribe` headers, and sends replies to your Gmail (`OUTREACH_REPLY_TO`, or the Gmail account in Sender settings). An unsubscribe opts the address out forever.
+- **What you still have to do:** send only to venue inboxes (info@, hello@), keep to 20–30 a day, write each email for that venue, and stop the moment bounces or complaints rise. The safer switch later is a Google Workspace mailbox or a cold-email platform that permits outreach.
 
-To automate later, use a provider that explicitly allows cold outreach (for example a Google Workspace mailbox over SMTP, or a dedicated cold-email platform), on a separate domain. Never use Resend for this.
+WhatsApp and Instagram messages are always sent by you from your own phone or account. Send them one at a time, to venues you have checked. Mass identical messages get numbers and accounts restricted.
 
 ## Setup
 
@@ -33,6 +35,11 @@ To automate later, use a provider that explicitly allows cold outreach (for exam
 | `RAPIDROUTER_BASE_URL` | No | Defaults to `https://rapidrouter.ai/api/v1`. |
 | `APIFY_API_TOKEN` | For Google Maps lead search | Apify API token (Apify Console → Settings → API & Integrations). Keep it secret; rotate it if it is ever pasted somewhere public. |
 | `APIFY_BASE_URL` | No | Tests only: points the Apify client at the e2e mock. Leave unset in production. |
+| `OUTREACH_RESEND_API_KEY` | For **Send this email** | Resend API key used only for outreach. Use a second Resend account (see above). Without it the portal shows Open in Gmail instead. |
+| `OUTREACH_FROM_EMAIL` | For **Send this email** | Sender address on a domain verified in that Resend account, e.g. `divyansh@hi.ordernflow.com`. Your name from Sender settings is the display name. |
+| `OUTREACH_REPLY_TO` | No | Where replies go. Defaults to the Gmail account in Sender settings. |
+| `OUTREACH_UNSUBSCRIBE_SECRET` | No | Signs unsubscribe links. Defaults to `PLATFORM_ADMIN_SESSION_SECRET`. Changing it breaks links in emails already sent. |
+| `APP_PUBLIC_URL` | Yes | Must be `https://www.ordernflow.com` in production: unsubscribe links point there. |
 
 #### Google Maps lead search (Apify)
 
@@ -73,7 +80,8 @@ The advice below is the consensus of current cold-email guides. It is not a guar
 2. **Ready to email** tab: leads are sorted by fit score. For each one:
    - Click **Write first email**.
    - **Read it as the owner would.** Fix anything untrue, and add the owner's first name if you know it (put it in Notes so follow-ups use it too).
-   - Click **1. Open in Gmail**, send it, then click **2. I sent it**. Only "I sent it" counts toward the cap and schedules the follow-up.
+   - Click **Preview** to see it as the owner will, then **Send this email**. Without Resend set up: click **1. Open in Gmail**, send it, then **2. I sent it**. Only a send or "I sent it" counts toward the cap and schedules the follow-up.
+   - For venues with a phone or Instagram, use **WhatsApp** or **DM** as well, or instead, and note it in the lead's notes.
 3. **Update the status** when anyone replies, whether by email, phone or in person. A reply of any kind stops the follow-ups:
    - `Replied`, then `Interested` → `Demo booked` → `On trial` → `Paying`
    - `Not interested` for a polite no
@@ -146,5 +154,8 @@ API (prefix `/api/admin/outreach`, platform-admin cookie required):
 | POST | `/leads/:id/draft` | Writes, or rewrites, the next email in the sequence |
 | PATCH / DELETE | `/messages/:id` | Edits / discards a draft |
 | POST | `/messages/:id/sent` | Logs a send: enforces the cap, opt-outs and identity, and schedules the follow-up |
+| POST | `/messages/:id/send` | Sends the draft through Resend after the same checks, then logs it. Idempotent per message |
+
+Public: `GET /api/public/unsubscribe?e=&t=` shows an Unsubscribe button (link scanners open URLs, so GET changes nothing); `POST` to the same URL, from the button or a mail app's one-click unsubscribe, opts the address out. Sender: [src/server/outreach/resend-sender.ts](../src/server/outreach/resend-sender.ts).
 
 Sources for the policy and deliverability points above: [Resend AUP](https://resend.com/legal/acceptable-use), [ICO business-to-business marketing](https://ico.org.uk/for-organisations/direct-marketing-and-privacy-and-electronic-communications/business-to-business-marketing/), [Gmail and Yahoo sender requirements (Red Sift)](https://redsift.com/guides/bulk-email-sender-requirements), [Rapid Router web search](https://rapidrouter.ai/docs/websearch).

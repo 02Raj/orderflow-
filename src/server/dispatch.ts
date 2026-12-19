@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createHash, randomUUID } from 'node:crypto';
 import { dispatchAdmin } from './admin';
+import { handleUnsubscribe } from './outreach/routes';
 import { sendDailySalesSummaries } from './reports/daily-summary.service';
 import { userFromToken, type VenueSession } from './jwt';
 import { HttpError, UnauthorizedException, NotFoundException, BadRequestException } from './errors';
@@ -146,6 +147,7 @@ export async function dispatch(request: NextRequest, segments: string[]): Promis
   const method = request.method.toUpperCase();
   try {
     if (segments[0] === 'admin') return await dispatchAdmin(request, path);
+    if ((method === 'GET' || method === 'POST') && path === '/public/unsubscribe') return await handleUnsubscribe(request);
     const svc = await getServices();
     if ((method === 'GET' || method === 'POST') && path === '/cron/daily-summary') {
       const secret = process.env.CRON_SECRET;

@@ -341,11 +341,8 @@ export class OutreachService {
     return { ok: true, id };
   }
 
-  /**
-   * Records that the founder pressed Send in Gmail. Enforces the daily cap,
-   * the opt-out list and the sender identity the law requires.
-   */
-  async markSent(id: string) {
+  /** Every check a send must pass: sender identity, sequence state, opt-outs and the daily cap. */
+  private async prepareSend(id: string) {
     const message = await this.message(id);
     if (message.status !== 'draft') throw new BadRequestException('This email is already marked as sent.');
     const settings = await this.settings();
@@ -360,21 +357,85 @@ export class OutreachService {
     const today = await this.db.one<{ count: number }>(
       `select count(*)::int as count from outreach_messages where status = 'sent' and sent_at >= date_trunc('day', now())`,
     );
-    if ((today?.count ?? 0) >= settings.dailyCap) {
+    const sentToday = today?.count ?? 0;
+    if (sentToday >= settings.dailyCap) {
       throw new BadRequestException(`Daily cap of ${settings.dailyCap} reached. Stop for today to protect your inbox reputation.`);
     }
+    return { message, settings, lead, sentToday, body: withFooter(message.body, settings) };
+  }
+
+  private async recordSent(message: MessageRow, leadId: string, body: string) {
     const waitDays = FOLLOW_UP_DAYS[message.step];
-    const body = withFooter(message.body, settings);
     await this.db.transaction(async (tx) => {
-      await tx.query(`update outreach_messages set status = 'sent', sent_at = now(), body = $2 where id = $1`, [id, body]);
+      await tx.query(`update outreach_messages set status = 'sent', sent_at = now(), body = $2 where id = $1`, [message.id, body]);
       await tx.query(
         `update outreach_leads set status = 'contacted', touches = greatest(touches, $2), last_contacted_at = now(),
            next_follow_up_at = case when $3::int is null then null else now() + ($3::int || ' days')::interval end,
            updated_at = now()
          where id = $1`,
-        [lead.id, message.step, waitDays ?? null],
+        [leadId, message.step, waitDays ?? null],
       );
     });
-    return { ok: true, id, sentToday: (today?.count ?? 0) + 1, dailyCap: settings.dailyCap };
+  }
+
+  /**
+   * Records that the founder pressed Send in Gmail. Enforces the daily cap,
+   * the opt-out list and the sender identity the law requires.
+   */
+  async markSent(id: string) {
+    const { message, settings, lead, sentToday, body } = await this.prepareSend(id);
+    await this.recordSent(message, lead.id, body);
+    return { ok: true, id, sentToday: sentToday + 1, dailyCap: settings.dailyCap };
+  }
+
+  /**
+   * Sends the draft from the admin portal (Resend), after the same checks as markSent.
+   * A short-lived claim on sent_at stops a double click from sending twice; the
+   * provider's idempotency key covers retries.
+   */
+  async sendNow(id: string, send: (input: { messageId: string; to: string; subject: string; text: string; senderName: string; replyTo: string | null }) => Promise<{ id: string | null }>) {
+    const { message, settings, lead, sentToday, body } = await this.prepareSend(id);
+    const claim = await this.db.query(
+      `update outreach_messages set sent_at = now()
+       where id = $1 and status = 'draft' and (sent_at is null or sent_at < now() - interval '2 minutes')`,
+      [id],
+    );
+    if (!claim.rowCount) throw new BadRequestException('This email is already being sent.');
+    try {
+      await send({
+        messageId: id,
+        to: message.toEmail,
+        subject: message.subject,
+        text: body,
+        senderName: settings.senderName,
+        replyTo: cleanEmail(process.env.OUTREACH_REPLY_TO ?? '') ?? (settings.gmailAccount || null),
+      });
+    } catch (failure) {
+      await this.db.query(`update outreach_messages set sent_at = null where id = $1 and status = 'draft'`, [id]);
+      throw failure;
+    }
+    await this.recordSent(message, lead.id, body);
+    return { ok: true, id, sentToday: sentToday + 1, dailyCap: settings.dailyCap };
+  }
+
+  /** One-click unsubscribe: blocks the address forever and stops every lead that uses it. */
+  async unsubscribe(email: string) {
+    const address = email.toLowerCase();
+    await this.db.transaction(async (tx) => {
+      await tx.query(
+        `insert into outreach_suppressions (email, reason) values ($1, 'unsubscribed') on conflict (email) do nothing`,
+        [address],
+      );
+      await tx.query(
+        `delete from outreach_messages where status = 'draft'
+           and lead_id in (select id from outreach_leads where lower(email) = $1)`,
+        [address],
+      );
+      await tx.query(
+        `update outreach_leads set status = 'opted_out', next_follow_up_at = null, updated_at = now() where lower(email) = $1`,
+        [address],
+      );
+    });
+    return { ok: true };
   }
 }
